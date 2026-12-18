@@ -881,9 +881,8 @@ lockout reads the caller from the last `X-Forwarded-For` entry, which Caddy
 sets: each device keeps its own address. The public-address trade-offs above
 apply; keep `remote.control` off.
 
-No server? **Cloudflare Tunnel** (`cloudflared`) gives a domain you own a
-public address without one; clash does not run it — start it yourself and put
-its address in **Public address**.
+No server? **Cloudflare Tunnel** gives a public address without one, run by
+clash too ([Cloudflare Tunnel](#cloudflare-tunnel)).
 
 ## Security model
 
@@ -896,7 +895,9 @@ its address in **Public address**.
   longer reads is moved to `remote-devices.json.bad` (its devices then pair
   again) rather than written over. Every `/api/*` call
   but `/api/pair` must send `Authorization: Bearer <token>`, compared against
-  every device's in constant time. The page itself (HTML/JS) is public; it
+  every device's in constant time (`find_device`). A `remote-token` file — the
+  single token every device shared before each had its own — is adopted once
+  as one device, then removed. The page itself (HTML/JS) is public; it
   shows nothing without a token. The one other public route is a keeper's
   webhook. It refuses every request unless `keepers.webhooks` is on (off by
   default), and then answers only when the HMAC signature matches that
@@ -931,7 +932,10 @@ its address in **Public address**.
 - **No device, no answers.** With nothing paired the page still loads, and
   every API call is refused.
 - **Unlink** one device when it is lost: that device reads *not paired* at
-  once; the others are untouched.
+  once; the others are untouched. A device's last-seen time is saved off the
+  request, at most once a minute, from the list as it is when the save runs
+  (under its lock), never from a copy taken at the request: a copy would bring
+  back a device unlinked in between.
 - **Peers' tokens stay in the backend.** The Machines view's paired instances
   live in `~/.clash/remote-peers.json` (0600). The webview only ever
   sees their names and URLs.
@@ -1095,7 +1099,19 @@ the GUI's own refresh.
 - `gui/src-tauri/src/remote.rs`: the server (axum routes behind its own
   accept loop, `serve`, which holds the limits above), the device file, the
   settings commands, the Machines view's commands, and the plain-HTTP client
-  that polls peers.
+  that polls peers. Every action route goes through `refuse` (token, setting,
+  then a session or item the GUI lists: `Target::Item` for workflow items) and
+  then the desktop's own command: `answer_workflow_decision` for decisions,
+  `run_workflow_step` for a workflow op, `start_in_daemon` for a start,
+  `queue_prompt` for a follow-up, `teams::team_start` for a team. Under
+  `cfg(test)` its files (`data_dir()`) live in a temp folder, because the
+  tests pair devices whose tokens are written in the source.
+- `application::remote` also holds the device list (`PairedDevice`, whose
+  push subscription lives on it — an endpoint belongs to one device), the
+  address a device pairs at (`device_address`: the running tunnel's own
+  address once it is up, else `remote.public_url`, else a non-loopback bind;
+  an error turns *Pair* off with the reason) and the Public address check
+  (`public_page_url`).
 - `application::remote::peer_route` / `peer_call_error`: the Machines view's
   named calls on a peer, and what a refusal means.
 - `src/application/remote_workflow.rs`: the workflow ops a device may send
@@ -1111,13 +1127,17 @@ the GUI's own refresh.
   `Launch` and `Handle` interfaces, generations, status) and one provider per
   file (`tailscale.rs`, `cloudflare.rs`, `ngrok.rs`, `ssh.rs` with the own
   server's commands). `gui/dist/tunnels.js` is the frontend's counterpart:
-  one descriptor per tunnel, painted by one renderer.
+  one descriptor per tunnel, painted by one renderer. A new tunnel is a
+  provider, a descriptor and a card; the one status they share
+  (`TunnelStatus`, with a fix-it `link`) carries whatever the richest
+  provider reports.
 - `src/application/tunnel.rs`: ngrok's and ssh's pure halves — for ssh, the
   arguments (`ssh_args`), why it ended and whether to retry
   (`classify_ssh_exit`, `ssh_backoff_secs`), the DNS verdict, the checklist
-  (`ssh_setup_steps`) and the server's files and script
-  (`server_caddyfile`, `server_setup_script`). `infrastructure::ssh_tunnel`
-  runs and supervises ssh.
+  (`ssh_setup_steps`), the ports Caddy takes (`choose_server_ports`) and the
+  server's files and script (`server_caddyfile`, `server_setup_script`).
+  `infrastructure::ssh_tunnel` runs and supervises ssh and holds the password
+  in memory (`Secret`).
 - `src/application/pair_guard.rs`: the wrong-code lockout (`record_failure`,
   `refusal`, `unlock`, `ban`, `caller_ip`, `parse_arp_mac`).
 - `gui/dist/remote-wf.js`: the phone's workflow screens, pure (the list, the
@@ -1153,7 +1173,10 @@ the GUI's own refresh.
 - `gui/dist/stream.js` and `gui/dist/briefing.js`: the Inbox's stream and
   briefing, pure ([The stream](#the-stream)); `gui/dist/stream-view.js`
   paints it, on this page and the desktop's.
-- `gui/dist/remote/`: the remote page.
+- `gui/dist/remote/`: the remote page. Every script it loads must compile
+  (`every script the phone page loads compiles` in
+  `gui/tests/remote_model.test.js`): a redeclared name is a blank phone, with
+  no log to say why.
 - `gui/dist/app/machines.js`: the desktop view.
 
 ## Not yet

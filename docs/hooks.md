@@ -41,8 +41,9 @@ Three properties of that injection are load-bearing:
   forget it. (There are already five: new session, resume, workflow executor,
   workflow reviewer, attach.)
 - **It is agent-only.** The daemon also spawns shells (`shellterm-*`), which
-  would reject the flag. Decided by `wants_hook_flag`, on the binary's
-  basename: `claude` gets `--settings`, `omp` gets `-e` (see
+  would reject the flag. Decided by `with_hook_settings`
+  (`daemon/session.rs`), on the binary's basename, through each agent CLI's
+  `Harness::with_status_hook`: `claude` gets `--settings`, `omp` gets `-e` (see
   [OMP sessions](#omp-sessions)); `hermes` gets nothing, since Hermes loads
   its plugin itself (see [Hermes sessions](#hermes-sessions)).
 - **It is existence-guarded.** claude refuses to start at all on a
@@ -50,9 +51,8 @@ Three properties of that injection are load-bearing:
   missing hooks file must cost the status hooks and never the session.
   `install_status_hooks` (every agent CLI's `Runtime::install_status_hook`;
   Claude Code's is `install_hooks`) runs at startup in **both** binaries for
-  the same reason —
-  the GUI used to rely on the TUI having run once, which left a GUI-only
-  machine with no hooks at all.
+  the same reason: a machine that only ever runs the GUI must still get its
+  hooks.
 
 ## Why not the user's settings files
 
@@ -73,7 +73,8 @@ failure was silent in the worst way: `Phase 3`'s hook overlay applies
 `starting` with **no expiry** and forces `is_running = true`, so every row
 stayed pinned at the `starting` clash itself writes at spawn — a session that
 had long since gone idle still read as live, `prompting` never appeared at
-all, and the only status that ever moved was whatever clash wrote by hand.
+all, `SessionEnd`'s `idle` never arrived, `/clear` stopped re-keying the
+registry, and the only status that ever moved was whatever clash wrote by hand.
 Reloading a session appeared to fix it, because a reload rewrites the status
 file.
 
@@ -113,8 +114,9 @@ delivers into.
 `SessionStart` additionally carries clash's `/clear` handling: the hook
 inherits the previous session's name and re-keys `sessions.json` to the new
 conversation id, pushing the old key into the entry's `previous_ids`. Without
-it a `/clear` leaves clash pointing at the pre-clear conversation — see the
-resume-fork gotcha in `CLAUDE.md`.
+it a `/clear` leaves clash pointing at the pre-clear conversation. A
+`claude --resume` needs the same repair by another route:
+[sessions.md → *Resume forks*](sessions.md#resume-forks).
 
 Three properties of that re-key are load-bearing.
 

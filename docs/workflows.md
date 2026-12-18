@@ -108,6 +108,8 @@ answers them. The pure half is `application::decisions`.
   it survives the next agent forgetting it; the human drops it. Ids are
   never reused: a new one is one past the highest ever used. A malformed
   file is left alone (no sync, and answering fails) rather than overwritten.
+  The sync, `answer_workflow_decision` and `drop_workflow_decision` share one
+  process lock, so a listing never writes over an answer given meanwhile.
 - **`Decisions:` kickoff field** — every executor kickoff, and every judging
   review's (drift, plan, code, verdict; never an explainer's):
   `Decisions: D3 (answered: "a) keep it"), D5 (open); a new one takes D6.`
@@ -126,7 +128,9 @@ answers them. The pure half is `application::decisions`.
 `(project, slug)` — the directory path — is the identity; `meta.json` never
 overrides it. Renaming an item (⚙ Settings, or **Rename…**) rewrites
 `meta.title` only: the slug stays as created, because tab keys and recorded
-sessions reference it. `meta.base` is likewise editable there. All JSON is lenient: unknown fields must be preserved on
+sessions reference it. `meta.base` is likewise editable there. Every ⚙ Settings
+field goes through the one `set_workflow_item_settings` command, the title and
+base checked by the pure `normalize_item_title` / `normalize_diff_base`. All JSON is lenient: unknown fields must be preserved on
 read-modify-write (clash uses `#[serde(flatten)]` extras; the agent must
 merge, never rewrite from scratch). Four fields are clash-owned per-item settings
 (the item ⚙ Settings tab; agents never read or write them):
@@ -137,7 +141,35 @@ disables); `meta.interactionDefault` (`interactive` | `autonomous`, absent =
 ask) pre-answers the skills' opening question for rounds launched without an
 explicit choice; `meta.team` (a [team preset](teams.md) id, absent = solo)
 runs the item's implement rounds as a clash team (*Lead and subagents* →
-*Implement rounds as a team*).
+*Implement rounds as a team*). `bareSessionNames` is stored as the negative
+("prefixed" is the default) so that serde's missing-field default and
+`WorkflowMeta::default()` agree: a `#[serde(default = "…")]` returning `true`
+still reads `false` in a struct-literal construction.
+
+**Where the code lives.** The domain types are `src/domain/workflow.rs`,
+behind their own `WorkflowRepository` port — kept off `DataRepository` so that
+port stays minimal; only the GUI uses it. The pure logic is
+`application::workflow` (slugify, `line_hash`, annotation anchoring, the
+`AttentionLedger`, `workflow_session_name`), unified-diff parsing
+`application::diff` (one walk, structural and display views), and the
+`git diff` subprocess `infrastructure::git::git_diff`. Every remote and
+PR/issue URL, host detection included, is parsed by the pure
+`application::forge_url`; the frontend parses none and reads each PR's
+repository and label from `WorkflowItem.prNames` (`workflow::pr_names`). The
+GUI drives the store through the Tauri commands in
+`gui/src-tauri/src/workflows.rs`, without the reducer or effects (the scratch
+commands' pattern). The ⊞ board and the ⇄ PR dashboard are pure models —
+`gui/dist/wf-board.js` (lanes, cards, and the inbox's "needs you" rule, never
+on a finished item) and `gui/dist/wf-prs.js` (`itemPrs` also feeds the item
+header, `prDashboardView` filters) — and both build their header once and
+repaint it, so a rebuild never takes focus from the search field.
+
+**Annotations and notifications.** An annotation re-anchors by the hash of its
+line's trimmed content (`line_hash`) when the diff moves between iterations,
+and is never dropped: one that cannot be placed lands in the orphan tray.
+Every clash command that changes an item first records its own write in the
+`AttentionLedger`, so only an *agent's* write produces a notification — the
+desktop one, and `workflows.notify_webhook`'s.
 
 ## Statuses
 
@@ -182,6 +214,44 @@ published, and a fix that only commits locally leaves the PR silently stale.
   approving or starting the waves of a multi-wave item (see *Waves*).
   `pr-draft → implementing` and `pr-ready → implementing` exist for the last
   one: the next wave may start while earlier waves' PRs are still open.
+- **`pr-draft` always has a way forward.** *Mark PR ready* hides once nothing
+  is a draft, so the bar also offers **✓ PR is ready → PR ready** (a status
+  write, shown when `primaryPrReady` in `gui/dist/wf-pr-scope.js` says the
+  primary is no longer a draft) and **✓ Mark done**; a source test pins it.
+- **Moving an item by hand** is `rewind_workflow_item`, never
+  `update_workflow_status`: `can_transition_to` is the *forward* pipeline, and
+  the suggested way back is `WorkflowStatus::rewind_targets(mode)` — the
+  **parked** stages behind the item, nearest first, filtered by entry mode. It
+  never offers `planning`/`implementing`/`reviewing` (moving there claims an
+  agent that does not exist; while one of them is current the suggestion is
+  `stop_targets`, used only after the agent is stashed), nor
+  `changes-requested` (a change round is queued by requesting changes, and a
+  bare move there leaves the agent no note), nor `done` (finishing is an
+  approval). **↩ Move to…** lists those first and then every other stage
+  (`move_targets`); the stepper's passed nodes offer the suggested set. Both
+  go through one helper, `wfMoveBack`, and a source test pins that only its
+  mover `wfMoveTo` invokes `rewind_workflow_item`, after the stash.
+  `gui/dist/wf-pipeline.js` mirrors the rule for the picker and stepper; the
+  Rust side validates.
+
+### Writing `meta.json` from clash
+
+`meta.json` is co-edited by agents, the PR poll and other commands, and every
+slow step of a command (`gh`, a worktree checkout, a `git diff`, measuring a
+review round) is a window in which one of them writes. A command therefore
+never writes a copy of meta it held across an `.await`: after its last await it
+re-reads the file — `reload_meta`, folding onto the fresh copy only the facts
+that already happened (a PR created, flipped, viewed), or `fresh_meta` for a
+launch or approval whose checks ran against the old status, which refuses with
+`item-moved:` when the status changed meanwhile. A stale write is not a small
+loss: a PR poll that wrote back the copy it read before calling `gh` would undo
+an auto-apply and the launch after it — the item back at `pr-draft`, its
+iteration one lower (so the next change request replaces the applied round's
+note and snapshot), and the finished reviewer recorded instead of the new
+executor, so every "open agent" affordance resumes the wrong session. A lock
+cannot replace the re-read, since agents write the file directly; a source
+test in `gui/src-tauri/src/workflows.rs` fails any command that writes without
+one.
 
 ### The change-request note is a prompt
 
@@ -213,6 +283,20 @@ The composer is the round's whole launchpad, not just a text field:
   autonomous → the kickoff's `Interactive:` field) and an optional **executor
   skill override** — the kickoff then says `Use the <skill> skill.` instead of
   `clash-workflow`, for a custom skill that honors this same file contract.
+- **Changes and guidance are folded into the note** by the pure
+  `composeChangeNote` (`gui/dist/wf-compose.js`): a numbered `### Changes`
+  list and `### On the comments` for per-comment *how to fix* lines — guidance
+  on a parked comment is never sent. The draft (`{ text, changes, guidance }`,
+  `draftOf` also reads the older plain-string draft) is kept in memory when the
+  dialog is dismissed, not in localStorage, which is unreliable in this
+  webview; it does not survive a relaunch.
+
+The composer is `wfComposeChangeRequest` (`gui/dist/app/wf-actions.js`), one
+dialog for plan-review and diff-review. Its pure half lives in
+`wf-compose.js`, and `gui/tests/wf_compose.test.js` loads that module's
+browser branch in a `vm` and checks every global the app parts call is
+published — a rename there fails at click time, not at boot, so the log still
+shows a healthy `frontend booted:` line.
 
 **Every Request-changes goes through the same snapshotting flow** — the plan
 path and the diff path alike freeze the current iteration into
@@ -238,14 +322,33 @@ written, so an agent saving `plan.md` twice does not produce two entries. Being
 idempotent on content makes it safe to call from anything that might have seen
 a change — the FS watcher, the read path, and `workflow_request_changes`, which
 closes the current version before the bump. Agents never write this directory; clash owns it like
-`history/`. Items created before it adopt their round snapshots on first touch.
+`history/`. Items created before it adopt their round snapshots on first touch
+(`import_round_snapshots`).
+
+- **An upsert keeps the number and the file**, so a link to `v2` always means
+  "the plan of round 2". A later iteration whose content is unchanged records
+  nothing: a round that asked for changes and got none is not a version.
+- **The reason is derived from the iteration** (`plan_version_reason`), never
+  passed in, so callers cannot disagree on the wording.
+- **The hash is over trimmed content**, so a trailing newline is not a
+  revision.
+- **The watcher maps a batch's paths to items** with the pure
+  `changed_plan_items`, symlink-tolerant like `RoutedWatcher`.
+- **A corrupt index starts over** rather than failing: the version files are on
+  disk and the live plan is the truth.
 
 The GUI reads it in two tabs: **Plan** is the live document, **◫ Revisions** is
 the browser (list + full text + `⇄ Changes` between any two revisions, through
 `get_workflow_plan_diff(from, to?)` on revision numbers). The **Timeline**
 additionally renders the note that caused each round and the code diff,
 interleaved with the agent review rounds parsed from `agent-review.md`, and its
-plan links resolve an iteration to a revision on click.
+plan links resolve an iteration to a revision on click (the pure
+`planVersionForIteration`), while `history/<NNN>/plan.md` stays the round's
+frozen copy. The Plan tab holds no version state at all, so reading the
+current plan never opens on a comparison. Every `renderWf*View` must be
+dispatched from the sub-view router: `gui/tests/app_source.test.js` pins that
+reachability, because a view function that exists but is never called passes
+any test that calls it directly.
 
 ## Agent review rounds
 
@@ -292,12 +395,27 @@ pr-draft / pr-ready likewise
   The number is counted from this file (`next_review_round`), so it cannot
   drift from it, and `(target, round)` — not the number — is a round's
   identity. Every heading must therefore carry its target as the first word of
-  the tail, which the skills' templates already do.
+  the tail, which the skills' templates already do
+  (`AgentReviewSummary.target` is parsed from it). A lookup by number is a
+  bug: `roundFindingsAt(md, index)` keys on the section's position, and the
+  apply path takes the latest round. `WorkflowItem.reviewRounds` is the
+  per-target tally from the same parse, so the GUI labels the next round
+  without a second read; `meta.reviewRound` stays the item-wide total (the
+  *Agent reviews (n)* tab, the share summary, the PR body).
 - `meta.review` is **never cleared** — it describes the round in flight while
   `status == reviewing`, and the *most recent* round afterwards (the reviewer's
   hand-back changes `status` and nothing else; clearing would need a second
   writer). Anything that wants "is a round running?" must gate on the status,
   not on the block's presence.
+- **A dead reviewer can always be ended.** Approval is gated while
+  `reviewing`, so `cancel_workflow_review` ("End round") and the pure
+  `workflow::agent_alive` cross-check (which offers it when the recorded
+  session is gone) are the only way out of a round whose agent died.
+  `cancel_workflow_review` restores `meta.review.returnStatus`, falling back
+  to `diff-review` when that is missing or unknown. Every reviewer starts
+  through `spawn_item_session`, the executor's own launcher, so it is
+  registered, named and status-stamped the same way — an unregistered reviewer
+  would be listed as a wild process.
 - **A round is applied by a change round, and clash records which one.** A
   reviewer never edits `plan.md` or the code, so its findings only become work
   when the item takes its next change round — where the executor reads the
@@ -315,6 +433,17 @@ pr-draft / pr-ready likewise
   and the reason the stage's own approve button is demoted while it holds. A
   key rather than a number because numbers restart per target: three applied
   plan rounds would otherwise read as having covered code round 1.
+  `applyReview` (`gui/dist/app/wf-actions.js`) is offered at every decision
+  state while a round is pending; its dialog's second choice opens the
+  change-request composer pre-filled with the same note (`prefill`), for
+  "apply 1a and 3b" — a draft kept in the composer always wins over the
+  prefill.
+- **Reviewing a draft PR is the normal case**, so nothing gates a round on the
+  PR's state. GitHub refuses a review (`gh pr review`) on a draft, so the code
+  reviewer checks `isDraft` and posts its summary there as an ordinary PR
+  comment (line comments through the pulls API are unaffected), and the
+  composer's publish option says so before the round is launched. Findings kept
+  as annotations never depend on the PR's state.
 - **The explainer explains two artifacts, in two forms, and judges nothing.**
   `Target: explain-plan` reads `plan.md` plus the code it will land in and
   writes `explain-plan.{md,html}` (what the implementation is going to do,
@@ -329,20 +458,29 @@ pr-draft / pr-ready likewise
   clash renders the page in a sandboxed iframe with **scripts disabled**, so it
   must carry no `<script>`, no external resources and no mermaid (which needs
   JS and belongs in the `.md`); inline `<style>` and inline `<svg>` are the
-  tools. There is **no verdict**: an earlier design had the plan explanation
-  accepted or rejected, with a `meta.blueprint` block and a demoted approve,
-  and it was removed — the explainer's value is being judgement-free, and the
-  stage's own approve was already the decision.
-  The two targets were originally called `blueprint` and `structure`. Both
-  spellings are still **read** (a serde alias on the enum, and
+  tools. There is **no verdict** and no approval gate of its own: the
+  explainer's value is being judgement-free, and the stage's own approve is
+  the decision. The one thing asked at launch is an optional focus
+  (`WorkflowReview.focus`, stated as `Focus:`).
+  The targets' older spellings, `blueprint` (plan) and `structure` (diff),
+  are still **read** (a serde alias on the enum, and
   `ReviewTarget::canonical` for the round headings already on disk, so an
-  existing item's rounds keep counting toward the same per-target tally), and
-  neither is written any more: the feature says "explain" in its file names,
-  its tabs and its buttons, and one feature with two vocabularies is how a
-  word the UI never uses surfaces in a round heading. `ReviewTarget::explains()`
-  is the predicate every "explainers are different here" site asks — naming one
-  variant is what left the plan explanation counting as a pending review,
-  demoting the stage's own approve over findings that do not exist.
+  existing item's rounds keep counting toward the same per-target tally and a
+  stamped `appliedReviewKey` still matches its round) and never written: the
+  feature says "explain" in its file names, its tabs and its buttons, and one
+  feature with two vocabularies is how a word the UI never uses surfaces in a
+  round heading. `ReviewTarget::explains()`
+  is the predicate every "explainers are different here" site asks
+  (`isExplainTarget` in `gui/dist/wf-plan.js`, which `pendingReviewRound`
+  asks; `roundLabel` names all four spellings): naming one variant leaves an explanation counting as
+  a pending review — demoting the stage's own approve over findings that do
+  not exist — or labelled "Review N", a judgement nobody made.
+  `WorkflowItem` carries `ExplainForms { md, html }` per artifact, so the tab
+  opens on the drawing and falls back to the prose. The iframe keeps
+  `allow-same-origin` (and only that) so the parent can measure the content
+  and size the frame; without `allow-scripts`, inline handlers and
+  `<img onerror>` stay inert, and the generated markup never shares a DOM with
+  the Tauri bridge.
 - **Every round declares whether it should be applied**, as
   `**Apply:** yes|no — <reason>` next to its `**Verdict:**`. The reviewers'
   skills own the judgement (interactive rounds ask the human; autonomous ones
@@ -839,7 +977,11 @@ that:
   comparison with a mermaid graph of the plan's spine, every node badged with
   what happened to it; the `.html` is **one** hand-drawn map with the same
   badges — never two maps, since making the reader diff two pictures by eye is
-  the work the round was launched to do for them.
+  the work the round was launched to do for them. The three document pairs
+  (plan explained, changes explained, plan vs changes) share one renderer
+  driven by `WF_DOC_PAIRS` (`gui/dist/app/wf-docs.js`: action, files, legacy
+  names, caption per pair), so each tab's empty state names its own action;
+  a new pair is a row there.
 
 Each divergence carries a **direction** (`MISSING` — promised, not delivered;
 `EXTRA` — delivered, never planned; `DIFFERENT` — done by other means) and a
@@ -1105,6 +1247,16 @@ schedule is the pure `application::waves`:
   relaunch: the kickoff says `Waves: waves.json is unusable (<reason>) —
   continue w2, and repair waves.json in this round.` (`start no wave` when no
   round was in flight).
+- **Where it is decided.** `load_wave_plan` reads the file (`None` for a
+  single task, zero waves included); `plan_wave_scope` validates a *new* pick
+  before the worktree exists — a refusal after it would leave the item's
+  branch behind, and the retry would meet it as `branch-exists:`. A change
+  round or a relaunch continues the recorded scope without re-checking it.
+  Every kickoff's wave field comes from one function of `application::waves`:
+  `executor_clause` (implement and `pr`), `plan_clause` (plan/revise),
+  `review_clause` (code review, verdict, drift and the changes explainer) and
+  `unusable_clause`. The skills call the executor's subagent groups
+  *batches*, so "wave" means one thing.
 
 The flow, on the GUI's buttons:
 
@@ -1403,6 +1555,24 @@ runs on the blocking pool in the GUI.
   only) and checks that
   branch out at the same path (no meta write), then the action is retried.
 
+### Removing an item
+
+Removing an item is one path whose cleanup is asked, never assumed.
+`wfRemoveItem` (🗑 Remove… on a done/abandoned item, *Delete…* in the sidebar
+menu) is `wfRemoveItems([item])`, the same dialog the WORKFLOWS list's
+selection uses (`state.wfSelected`, keyed `<project>/<slug>`, pruned on every
+render), with totals summed over the items. It reads
+`workflow_cleanup_preview` first: the item's worktree with its uncommitted
+count and its local branch with its local-only commit count, both chosen by the
+pure `cleanup_targets` — never the repository checkout, and never a
+`review-only` item's branch, the item's base or a trunk name (`main`,
+`master`, `develop`, `trunk`); a workspace item lists every discovered
+worktree and branch (`cleanup_list`). Each, plus the item's sessions, is a tick
+box. `remove_workflow_item` removes the worktree before anything else and keeps
+the item when that fails — an item gone with its worktree left behind is an
+orphan nothing can find — while a branch that cannot be deleted is only a
+warning. Remote branches and PRs are never touched.
+
 ### Workspace items — no single repository
 
 An item created in the **workspace** (`workflows.workspace_dir`, a folder that
@@ -1426,7 +1596,8 @@ commit in a main checkout — and the repositories already in play.
   to the item when it holds the item's branch or a wave branch (as a local
   branch or a worktree), or when its origin is the repository of one of the
   item's PRs. The answer is `WorkflowItem.repos` (`ItemRepo`: name, path,
-  origin, worktrees, branches).
+  origin, worktrees, branches). The item list reuses it for 15 s
+  (`REPOS_TTL`); launches, kickoffs and removal scan afresh.
 - **One diff, every repository.** The item's diff (`workflow_diff_text`) is
   each repository's worktree diffed from its merge base with `meta.base`
   (else its `origin/HEAD`), its paths under the repository's folder name
@@ -1574,6 +1745,13 @@ note argues the approach itself was wrong, it implements the right thing in
 the code and says the plan now describes something else — the human amends it
 via ↩ Move to… → plan-review.
 
+The rule is the pure `application::workflow::change_round_phase`, mirrored by
+`changeRoundPhase` in `gui/dist/wf-compose.js`. A source test in
+`gui/tests/app_source.test.js` pins that both change-request paths
+(`wfRequestChanges`, `wfRecordAndRevise`) derive the phase from the stage,
+that the bar's relaunch reads the recorded phase, and that no launch site names
+`"revise"` outright.
+
 ### Hard rules
 
 - In `review-only` mode: never write `plan.md`, never transition to
@@ -1616,7 +1794,8 @@ capabilities), so the code host is an implementation, not an assumption.
 `GithubForge` (the `gh` CLI, today's only implementation) and the explicit
 `NoForge` live in `infrastructure::forge`; which one an item gets is decided
 by the `workflows.forge` setting (`auto` | `github` | `none`) — `auto`
-detects from the host of `git remote get-url origin`, cached per repo.
+detects from the host of `git remote get-url origin`, cached per repo
+(`GuiState.forge_cache`).
 Detection is deliberately conservative: unknown hosts count as GitHub
 (a GitHub Enterprise remote with a configured `gh` worked before detection
 existed and must keep working); only hosts recognizably another forge
@@ -1629,7 +1808,7 @@ forge.
 **Identity-shaped PR errors are recoverable in place, never dead ends.**
 Commands that need a PR identity return machine prefixes — `no-pr:` (nothing
 recorded) and `pr-number-unknown:` (a URL clash cannot parse) — and the GUI
-answers them by asking for the missing piece: paste the PR URL, it attaches
+answers them (`wfPrRecovery`, whose use a source test pins) by asking for the missing piece: paste the PR URL, it attaches
 (`attach_workflow_pr`, which deliberately never demotes a `pr-ready` item)
 and the original action retries once. A review round needing a PR
 additionally offers "run the round locally instead". The principle
@@ -1650,7 +1829,9 @@ two disagree, the refresh trusts the number in `pr.url` over a stale recorded
 to (clash-only, refreshed with the rest of the PR state, absent until first
 fetched). It exists so the GUI's "Answer PR comments" action — a
 `respond-pr-comments` round launched as its own button — can show whether such a
-round has work waiting. It is advisory: the count is up to a poll stale and
+round has work waiting. The PR state is refreshed for PR-bearing items at
+`diff-review` as well as the PR stages, because review-only items park there.
+It is advisory: the count is up to a poll stale and
 covers at most ten pages of 100 comments (threads span pages, so every page is
 merged before counting), and the reviewer re-fetches the comments itself.
 
@@ -1732,9 +1913,8 @@ before the scope existed.
 A four-repo change where three repos are ready and one is not has no
 expression as one-or-all, and that is the normal shape of the work.
 
-Agent rounds are included in that, and an earlier version of this feature
-wrongly excluded them on the grounds that "a round is one agent session parked
-on one item". That is a constraint on agent *concurrency* — two rounds at once
+Agent rounds are included in that. "A round is one agent session parked on
+one item" is a constraint on agent *concurrency* — two rounds at once
 would be two agents editing one item's files, which the `reviewing` status
 forbids — and it says nothing about how many PRs one round may read. A
 cross-repo review is in fact the case that needs the set most: judging the API
@@ -1776,6 +1956,23 @@ Three consequences are contractual rather than cosmetic:
   (`PR: <url>, <url>`) and the skills require the round report to say which
   ones it read and, for a respond round, what it published where — a round
   that answered two repositories and reported one total cannot be audited.
+
+Where it lives: `gui/dist/wf-pr-scope.js` (pure, tested) owns which PRs an
+action can act on, whether it can fan out and the row labels; `pickPrScope`
+(`gui/dist/app/wf-item.js`) is the single dialog, built on `uiCheckChoice`
+(all/none toggle, indeterminate when partial), and **asks nothing when there
+is nothing to choose** — a one-PR item behaves as if the scope did not exist,
+and a button whose click will ask carries the bar's `…`. `prScopeSelection`
+puts a pick back in the item's own PR order, so a fan-out never depends on
+which box was ticked first. `wfPrMenu` puts the same actions on every PR chip
+(the item header, the ⇄ dashboard) by calling the buttons' own functions,
+never a second implementation. On the backend `mark_workflow_pr_ready` and
+`publish_workflow_review` take PR URLs through `select_prs`, which keeps the
+`no-pr:` prefix when the primary is missing so the paste-the-URL recovery
+still fires; every call is repo-scoped (`Forge::comment` takes the `repo`
+like its siblings) and best-effort per PR. A round's scope is
+`meta.review.prUrls`; a round scoped to a linked PR reads that PR's diff with
+`gh pr diff --repo`.
 
 #### PR stacks
 
@@ -1881,7 +2078,12 @@ ticket as one comment — Jira (`trackers.jira.*`; the markdown is converted
 to Jira wiki markup) or Linear (`trackers.linear.*`; markdown through the
 GraphQL API, the issue resolved from its key first). The ticket key is
 prompted per send, pre-filled from `meta.ticket` (read under its old name
-`jiraTicket` too) or the item's title/branch.
+`jiraTicket` too) or the item's title/branch/slug (`detectTicketKey`).
+Webhooks are a hardened `curl` POST (`infrastructure::webhook`) whose pure
+payload shaping truncates to each service's limit with an explicit marker, so a
+cut message never reads as complete; Jira and Linear go through
+`infrastructure::secure_post`, whose credentials ride a 0600 curl config file,
+never argv.
 
 The `.html` export is the one destination that carries more than the
 markdown: it is a single self-contained page meant to be sent to people
@@ -1967,12 +2169,37 @@ launched. Relevant to a skill author in one way: if a skill of yours is named
 there, it will be invoked with a file path, a destination and an instruction
 that the document is the message, to be posted as written — and if it is not
 installed in that session, the same prompt tells the session to fall back to
-its own tooling rather than stop. Nothing is ever posted without an explicit human action, with one
+its own tooling rather than stop.
+
+The two routes never substitute for each other. A skill is not a route — it
+only refines how the session posts — and clash's own client is a choice, never
+what happens when a config field is empty: `clash` with missing credentials
+**disables** the destination and says which of the two fixes applies, since
+launching a session there instead would be clash deciding which system talks
+to the tracker. The pure `shareDestination` (`gui/dist/wf-share.js`) owns the
+decision, puts the route on the destination's label (a share leaving by an
+unexpected path is worse than either path) and confirms before the one that
+spends tokens; `trackerDestinations` offers one ticket destination per tracker
+that is configured or primary, each with its own route. The parsed setting is
+`connections::Reach`; in Settings → Connections it is one `.conn-via` control
+per tool, and the rows of the other way (`data-via="<tool>:<value>"`) leave the
+page while staying findable by search. `share_workflow_via_agent` writes the
+payload under `<clash data>/share/`, never the item directory, whose files are
+the agent-facing contract above. `notify_webhook` fires with nobody watching,
+so it always uses the webhook whatever `via` says. The Jira token, the Linear
+API key and both chat webhooks are write-only across IPC: `ShareSettings`
+carries `jira_token_set` / `linear_key_set` / `slack_webhook_set` /
+`discord_webhook_set` booleans, never the secret, and
+`set_workflow_share_settings` takes one `change` patch whose absent fields are
+left alone.
+
+Nothing is ever posted without an explicit human action, with one
 opt-in
 exception: `workflows.notify_webhook` (`off` by default) announces items that
 an **agent** parks at a decision state — the same events as the desktop
-notification, suppressed for clash's own writes by the attention ledger.
-Agents never call these; they just mean the files above have readers beyond
+notification, suppressed for clash's own writes by the attention ledger, and
+not gated on window focus the way the desktop one is: a channel ping is team
+visibility. Agents never call these; they just mean the files above have readers beyond
 the GUI, which is one more reason to keep their formats stable.
 
 Creating the PR publishes the branch when it is not on the remote yet: `gh pr
@@ -2024,6 +2251,61 @@ flipping it to `implementing` would both advertise work that isn't happening and
 let it re-enter the implement loop. It is also forbidden from changing code — the
 description is the whole deliverable.
 
+## Launching an agent
+
+The two launchers that hand an item to its owning agent
+(`start_workflow_agent`, `start_workflow_review_agent`) follow the same order,
+and each step is there for a failure it prevents. Explainers, dives and
+discussions write no meta and record themselves elsewhere (*Parallel rounds*,
+*Discussions*), but report their set-up the same way.
+
+**Meta first, then the spawn, rolled back on failure.** The launcher generates
+the session id, writes `meta.json` (the session id, the parked or working
+status, the `review` block, a wave scope with its start commits) and only then
+spawns. "Recorded but never spawned" is a state the GUI already recovers from
+(⚠ Relaunch agent, End round); the reverse order could leave a live agent on
+an unrecorded item — approval ungated, annotations unlocked,
+`cancel_workflow_review` refusing — with nothing to reach it from. A failed
+spawn restores the pre-launch meta but keeps the worktree and branch, which
+exist on disk, so a retry never hits `branch-exists:` on its own artifacts.
+
+**A launch narrates its set-up.** Creating an item's worktree is a full
+checkout, which on a large monorepo is tens of thousands of files and most of
+a minute; a disabled button and nothing else reads as a wedged app, and the
+natural second click makes it worse. Every step is announced as a
+`launch-stage` event keyed by `<project>/<slug>` (by the session name for a
+worktree session), so a launch repaints only its own line: `read` → `branch`
+→ `worktree` → `checkout` (repeated, with counters) → `measure` (a sized
+review) → `record` → `spawn`. The payload is structured and the wording lives
+in the frontend's pure `launchStageLine` (`gui/dist/app/wf-item.js`); a source
+test walks every stage the Rust emits and fails if the frontend has no `case`
+for it, since a stage without one degrades to a generic "Setting up…". The
+counters are git's own `Updating files: NN% (a/b)` from `git::worktree_add`:
+git prints them on a piped stderr, `\r`-separated, and `GIT_PROGRESS_DELAY=0`
+drops the two seconds it otherwise waits. The pure `parse_checkout_progress`
+requires both a `%` and an `(a/b)` group, because a commit subject can supply
+either alone. The line is the sticky `#gui-progress` element, not the toast
+— any `flashToast` would overwrite a pinned toast and re-arm its timer. The
+TUI runs the same subprocess with a no-op sink (its event loop is held for the
+whole checkout), so `git worktree add` has one implementation.
+
+**A second launch of the same item is refused** in the backend: the
+`GuiState.launching` set, held by a `LaunchClaim` drop guard (a launch has
+several exits, and a leaked claim would lock the item out for the life of the
+process), answers `already-launching:`, shown as a toast — nothing failed. It
+cannot live in the frontend: `busyButton`'s lock is per DOM node and does not
+survive `rebuildOpenWorkflowTabs`, and the item still reads `draft` until the
+checkout is done. A second agent would overwrite the first's `sessionId` and
+orphan it.
+
+**A fresh launch is graced.** The pre-spawn meta write wakes the watcher before
+the session list knows the new session, so the pure `workflow::agent_alive`
+counts a recorded agent as alive for `AGENT_LAUNCH_GRACE_MS` (20 s, the
+counterpart of `session_list::SPAWN_GRACE_SECS`); without it the rebuilt bar
+offers ⚠ Relaunch agent over a healthy launch. A working status with no
+recorded `sessionId` is still "gone" at once — that is what the affordance is
+for.
+
 ## Check runs
 
 Every agent pass that judges or explains an item **without moving it** — the
@@ -2051,7 +2333,9 @@ composer. A pick runs as one **check run**, recorded in the item's clash-only
   rounds that are worth applying become one change-request note
   (`combinedApplyNote` in `gui/dist/wf-checks.js`, one section per round) —
   one fix round instead of one per check. With auto-apply on, clash applies
-  the rounds that said `Apply: yes` itself; otherwise the strip offers
+  the rounds that said `Apply: yes` itself, through the same
+  `wfRecordAndRevise` as the button (one mechanism, so neither entry point can
+  skip the snapshot); otherwise the strip offers
   **↻ Apply** (apply now, or edit the note first in the change composer). A
   run whose rounds all said `Apply: no` closes with nothing to apply.
 

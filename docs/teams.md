@@ -370,8 +370,11 @@ preset id, `""` to clear).
 | run store, driver (`TeamDriver::tick` over `KeeperHost`), gate, prune | `src/infrastructure/team_runs.rs` |
 | preset store, export/manifest, start checks, native-team reads | `src/infrastructure/teams.rs` |
 | session `team` / `teammates` / `team_resumes` | `src/application/session_list.rs` |
-| keeper team starts | `src/application/keeper_bus.rs`, `src/infrastructure/keeper_driver.rs` |
+| keeper team starts | `src/application/keeper_bus.rs` (`teams_text`, `team_start_flags`), `src/infrastructure/keeper_driver.rs` |
+| `clash team request` | `proposals::start_draft` (a `start` proposal) |
+| review teams: only all-read-only presets | `teams::review_team_problem` |
+| Claude Code's own teams, read-only | `teams::live` (`src/infrastructure/teams.rs`), the fallback of `team_live` and the TUI `t` view; `no_launcher_turns_on_claude_codes_agent_teams` in `src/infrastructure/agent.rs` |
 | CLI | `src/main.rs` (`clash team`) |
 | TUI driver, view and guards | `src/infrastructure/app.rs`, `src/adapters/views/team_detail.rs`, `src/adapters/input.rs`, `src/application/reducer.rs` |
 | GUI driver and commands | `gui/src-tauri/src/keepers.rs` (tick), `gui/src-tauri/src/teams.rs`; workflow rounds in `gui/src-tauri/src/workflows.rs` |
-| GUI model / pages | `gui/dist/teams.js` (tests `gui/tests/teams.test.js`) / `gui/dist/app/teams.js` |
+| GUI model / pages | `gui/dist/teams.js` (tests `gui/tests/teams.test.js`; the sidebar's rows `teamSidebarModel`, a `SIDEBAR_VIEWS` entry `hidden` while teams are off) / `gui/dist/app/teams.js` |

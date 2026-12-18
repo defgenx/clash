@@ -5,6 +5,8 @@ new ones. Everything here applies to both frontends; the GUI's session UI is in
 [gui.md](gui.md#sessions) and the TUI's keys in [tui.md](tui.md#sessions).
 
 - [Status detection](#status-detection)
+- [Session cache](#session-cache)
+- [Building the list](#building-the-list)
 - [Session sources](#session-sources)
 - [Wild sessions](#wild-sessions)
 - [OMP sessions](#omp-sessions)
@@ -100,6 +102,168 @@ included, and a workflow round or a keeper stopped by one offers to go on with
 another agent CLI: `docs/workflows.md` → *Usage limits*, `docs/keepers.md` →
 *Agent and model*.
 
+## Session cache
+
+Each agent CLI's `SessionStore` may cache what it loads (Claude Code's holds a
+`SessionCache`); neither the cache nor its invalidation is on the
+`DataRepository` trait. The FS watcher (the TUI's in `app.rs`, the GUI's `RoutedWatcher` loop) calls
+`FsBackend::invalidate_session_cache()`, which hands each changed path to the store whose
+root holds it (`SessionStore::changes` / `invalidate`). Claude Code's store
+classifies the path with the pure `classify_project_change`
+(`infrastructure/harness/claude/store.rs`):
+
+| Path written | Dirties |
+|---|---|
+| a transcript, or a subagent's transcript | that session only |
+| `sessions-index.json` | its project |
+| tool results, a subagent's `.meta.json`, `memory/` | nothing |
+
+The first load scans everything; afterwards a dirty session is rebuilt and its
+siblings are reused from the cache. The granularity is what keeps a refresh
+cheap: a busy project holds a hundred transcripts, and agents write tool
+results constantly, so answering any non-transcript write with a rescan of
+every project costs a full scan per tool call.
+
+The GUI's `list_sessions` runs the disk half on the blocking pool, because the
+in-process daemon shares the async runtime; the frontend never overlaps two
+polls and skips the sidebar rebuild when `sidebarKey()` is unchanged.
+
+## Building the list
+
+Both frontends build the list with the pure `build_session_list()`
+(`src/application/session_list.rs`) from what `session_refresh` gathers
+(transcripts, hook statuses, the registry, the daemon's PTYs, the process
+scan), then merge it into the displayed list (`merge_sessions`). The TUI's
+`app.rs` and the GUI's `list_sessions` only call into
+`infrastructure::session_refresh` for the gathering. A registry entry is
+`domain::registry::ClashSession`, its lookups are in `application::registry`,
+and matching processes started outside clash to their conversations is
+`application::wild` ([Wild sessions](#wild-sessions)). Every phase matches rows by id,
+and a session's ids move under it, so the rules below are what keep one
+session one row.
+
+### Resume forks
+
+`claude --resume <id>` **forks** the conversation: it writes a new transcript
+under a fresh id while its hook payloads keep reporting the *resumed* id. A
+`/clear` re-keys the registry through `SessionStart` ([hooks.md](hooks.md#the-events-and-what-they-mean));
+a resume does not, so the registry would keep pointing at the pre-fork
+conversation and the next restart would reopen it. The link lives inside the
+forked transcript, whose hook entries embed `"session_id":"<resumed-id>"`:
+`registry::chase_resume_forks` walks that chain (the newest match wins,
+sidechains are skipped), `heal_registry_forks` re-keys the whole registry at
+startup of both binaries, and every resume site goes through
+`resolve_latest_conversation` + `record_resumed_conversation` — never the
+bare `resolve_resume_id`. OMP and Hermes do not fork
+([hooks.md](hooks.md#omp-sessions)).
+
+### One registry entry, one row
+
+A registry entry's key, its `claude_session_id` and its `previous_ids` are one
+session ([hooks.md](hooks.md#the-events-and-what-they-mean) → *The lineage is
+the session*). `filter_by_registry` admits a transcript per `find_entry`
+match, and the daemon phase (4) pushes a row for the PTY, which still answers
+to the id it was spawned with (its cwd fallback claims only *unnamed* rows,
+and a registry entry always names one). Without more, a `/clear` on an open
+session lists it twice, and the extra row, owned by no workspace, sits under
+UNASSIGNED for as long as the PTY lives.
+
+Phase 5.75 (`collapse_registry_aliases`, after the wild admissions, so
+unregistered rows are never grouped) collapses the group to one row:
+
+- **Identity from the live PTY, content from the current conversation.** The
+  row id is the handle for attach, input, resize, stash and kill and for the
+  GUI's persisted panes and ownership. Re-keying a live row to the new
+  conversation would make `open_session` find no PTY and resume a *second*
+  agent on the same conversation; only a resume needs the current
+  conversation, and `resolve_latest_conversation` derives it then.
+- **A row running last cycle keeps its id when the daemon did not answer.**
+  Otherwise one blind cycle flips the row to the new conversation and back,
+  the GUI's ownership transfer follows the first flip, and the real row comes
+  back owned by nobody. The GUI side is symmetric: `ownershipTransfers` also
+  matches unowned rows that resolve to the same session.
+- **Keys and `claude_session_id`s are claimed before `previous_ids`**, so the
+  grouping is deterministic and a stale lineage entry never swallows a row
+  that is another entry's current conversation.
+
+Suppression covers the whole lineage, because a caller holds whichever id it
+was handed: `unregister`, the kill guard (`session_list::KillGuard`,
+`KILL_GUARD_FOR` = 20 s, both frontends) and the idle status write all go
+through `registry::session_aliases` (`session_ops::ids_to_guard`; the
+post-kill clean-up is `session_ops::finish_kill`, shared by both frontends).
+Matching only the current ids leaves the entry in place, and the next refresh
+lists the session the user just deleted again under its current id.
+`registry::rename` resolves through `entry_key_for` for the same reason: the
+GUI renames a live row by its PTY id.
+
+### Registry-only rows
+
+A registry entry outlives its conversation: Claude Code prunes transcripts
+after ~30 days (`cleanupPeriodDays`), and nothing unregisters a session that
+ends on its own, since that is what keeps it resumable. A conversation gets
+its transcript with its first message, so an entry with no transcript and no
+PTY (Phase 5) has never been messaged — it is brand new or died empty.
+`registry_only_is_vouched_for` keeps that row while a live agent vouches for
+it (an id in its argv, else its cwd: a bare `claude` carries no id) or while
+the entry is younger than `REGISTRY_ONLY_GRACE_SECS` (300 s), and drops it
+otherwise; listing it would show a STASHED, UNASSIGNED row that resumes into a
+blank session under the old name. The entry itself is **not** pruned: a
+transient `load_sessions` failure looks exactly like "every transcript is
+gone", and hiding a row is reversible where unregistering is not.
+
+### Liveness is decided last
+
+A transcript cannot say whether its process lives: `detect_session_status`'s
+most idle answer is `Waiting`, never `Stashed`, and the hook statuses
+`starting` and `prompting` have no expiry. `demote_unbacked_sessions`
+(Phase 7.6) therefore clears `is_running` for every row Phase 7 left at
+`SessionSource::Unknown` (a transcript on disk, no daemon entry, no matching
+PID) and stashes it, unless its status is terminal (`Errored` keeps its label
+and stops running, so it sorts into Fail). Without it every registered
+session reads ACTIVE after a restart, with nothing to attach to.
+
+- It is skipped when the daemon did not answer: there is no evidence, and
+  `preserve_daemon_only_sessions` is holding the previous cycle's rows.
+- A `starting` hook younger than `SPAWN_GRACE_SECS` (20 s) is exempt: a spawn
+  is recorded before its PTY exists, and the row must not blink through
+  STASHED on its way up.
+- A `claude` started outside clash *before* clash launched is demoted too: the
+  wild scan hides pre-launch processes, so nothing vouches for the row, and
+  clash can neither attach to it nor kill it.
+
+The TUI's startup pass that writes `idle` for every registry entry is not a
+display fix: it repairs the status *file*, which `hook_says_idle` reads.
+
+### Preserving rows across a daemon hiccup
+
+`preserve_daemon_only_sessions` re-adds a previously running row the current
+cycle lost. The re-added row lands back in the previous list as running and
+meets the same condition next cycle, so preservation is permanent and must
+never cover a row whose liveness is decided elsewhere:
+
+- **Wild rows**: the process scan re-admits them every cycle while the process
+  lives (Phases 5.5 / 7.5). Preserving one keeps an agent the user quit as an
+  ACTIVE clash session, without its Wild badge and unkillable.
+- **Hook-idle rows**: `SessionEnd` fired, so the session is over, and a row
+  pushed in Phase 4 has missed Phase 3's hook overlay, so its stale status
+  would never correct.
+
+### Loading and merging
+
+- `load_sessions` (`infrastructure/harness/claude/store.rs`) must return every
+  freshly scanned project's sessions, not only cache them. Both discovery
+  loops fill `global_seen_ids` as they go, so a later pass that skips ids
+  already in that set drops every scanned session as a duplicate: a first load
+  returns nothing, and each cycle loses the projects the watcher marked dirty
+  — the busiest sessions blink in and out. The cache stays right, so it heals
+  on the next tick and no test of the cache sees it.
+- Both frontends merge the built list into the displayed one with
+  `merge_sessions`: a missing row waits `MISSING_STREAK_THRESHOLD` (3) cycles
+  before it goes, and a cycle with incomplete data does not blank a row's
+  summary or branch. The kill guard (`KillGuard::apply`) filters killed rows
+  out first, and its ids are handed to the merge so nothing re-adds them. A
+  failed scan is logged.
+
 ## Session sources
 
 Each row in the sessions list may carry a single-character prefix indicating
@@ -125,7 +289,7 @@ conversation under the daemon (`--resume <id>`).
 - Each wild process is **dynamically associated with a conversation**: exact
   evidence first (`--resume <id>` / `--session-id <id>` in argv, or — rarely —
   the `.jsonl` held open as an fd), otherwise the **most recently modified
-  conversation in the process's working directory**. The association is
+  conversation in the process's working directory** (`wild::latest_session_for_cwd`). The association is
   re-evaluated on every scan, so it always tracks the latest conversation.
 - An agent process another agent process started — a subagent or worker
   that OMP or Hermes runs as a process of its own — is never a wild session:

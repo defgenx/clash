@@ -134,7 +134,8 @@ that outlives a single operation, take a `ConfigHandle` instead.
 
 ## Writes
 
-Only the GUI writes config; the TUI is read-only over the file.
+Only the GUI writes config; the TUI is read-only over the file. The write path
+is `config/doc.rs` (the document edit) under `fs::lock` (the lock below).
 
 ```rust
 handle.set_json(&[("sessions.refresh_secs", json!(5))])?;  // validated per the schema

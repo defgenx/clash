@@ -239,6 +239,13 @@ running clash that owns the session (each instance has its own
 reopened until closed; the indicator clears on the next refresh after the
 external attach exits.
 
+The code is `src/infrastructure/windowing/`: `terminal_spawn.rs` detects the
+terminal, plans the layout and spawns the panes, tabs or windows;
+`attach.rs` holds the attach loop both the TUI and `clash attach` use
+(`attach_loop`). The standalone client reads `/dev/tty`, not fd 0, and sets
+raw mode with `nix` termios instead of crossterm, so crossterm's reader thread
+is never started to compete for the input.
+
 ## Updates
 
 The TUI checks once at startup for a newer clash release and announces it with

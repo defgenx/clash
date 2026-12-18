@@ -5,7 +5,7 @@ Playwright's WebKit — the engine of the WKWebView clash runs in — against a
 fake backend, and takes screenshots or checks every scene. No clash process,
 no Tauri build, no state of yours is read: use it to look at a screen, a theme
 or a layout, and to catch an unstyled button or a broken light theme before a
-release.
+release. To see a screen, use this rather than launching clash.
 
 ## Running it
 

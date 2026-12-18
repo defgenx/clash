@@ -252,7 +252,15 @@ view*), over the same documents and actions:
 
 The grouping is the pure `gui/dist/wf-outline.js` (tested); both views are
 built from one sub-view list, so they can never disagree about what an item
-has. The **?** in an item's header walks through its tab in either view (it
+has. The view is `appearance.workflow_view` (`workbench` | `tabs`);
+`buildWorkflowView` builds the `subViews` list once and Workbench renders it
+through `wfRenderOutline`, so a new sub-view needs no view-specific code — an
+id no group names still lands in the outline. The **More** menu
+(`wfFoldItemZone`) clicks the bar's *real*, hidden buttons, so their
+`busyButton` lock, confirmations and handlers stay the bar's: an action is
+never re-implemented for the menu. The rail's width is the **tab's** (the
+`wfitem` container query), so a split pane stays narrow; the next-step card
+stays on top of the content at every width. The **?** in an item's header walks through its tab in either view (it
 also runs by itself the first time you open an item).
 
 | Tab | Holds |

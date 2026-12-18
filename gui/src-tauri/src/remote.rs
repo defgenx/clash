@@ -160,8 +160,6 @@ pub(crate) fn mark_started() {
     let _ = STARTED_AT.set(now_ms());
 }
 
-/// The single token pairings shared before devices had their own; adopted
-/// once as a device, then removed.
 /// Where the device and peer lists live. Tests get a folder of their own:
 /// they pair made-up devices with tokens written in this file.
 pub(crate) fn data_dir() -> PathBuf {
@@ -175,6 +173,8 @@ pub(crate) fn data_dir() -> PathBuf {
     Config::clash_data_dir()
 }
 
+/// The one token every pairing shared before each device had its own; adopted
+/// once as a device, then removed.
 fn legacy_token_path() -> PathBuf {
     data_dir().join("remote-token")
 }

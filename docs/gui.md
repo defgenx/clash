@@ -23,6 +23,21 @@ review, the content and its settings), in whichever item view it is showing.
 Replay it from the **?** in any item's header or *Settings → General → Guided
 tours → Workflow item tour*.
 
+Both tours run on one overlay engine, `runTour(steps, { exists, resolve,
+onEnd })` in `gui/dist/app/tour.js`; their steps and the placement math are
+the pure `gui/dist/tour.js`, whose anchors a test pins against `index.html`.
+The window tour (`startGuiTour`) resolves its steps per layout with
+`windowTourSteps(layout)` — a step body is a string or keyed by layout id; a
+missing layout borrows `TOUR_FALLBACK`'s text, else Classic's — reveals each
+anchor under the current layout with `tourAnchorFor`, and restores the
+sidebar on end. The item tour (`startItemTour`) resolves `ITEM_TOUR_STEPS`
+per item view with `itemTourSteps`, its anchors found *inside the item tab*
+because several items can be open. Their seen flags are top-level `tour.seen`
+/ `tour.itemSeen` fields of gui-state.json, never inside the settings blob,
+which is schema-validated and would drop an unknown key; skipping counts as
+seen. The scrim is the spotlight ring's punched-out box-shadow and the
+backdrop is transparent, so the highlighted element keeps full brightness.
+
 - [Layouts](#layouts)
 - [Workspaces, panes and tabs](#workspaces-panes-and-tabs)
 - [Sessions](#sessions)
@@ -109,7 +124,29 @@ pair), not Classic's section resizers: a drag runs the pure `stackResize`,
 which moves height between the two neighbours as flex weights
 (`sidebar.stackWeights`, applied as `--stack-w`) and stops each at its view's
 `min`. Adding a layout is one entry in `LAYOUTS` plus its CSS; adding a view is one entry in
-`SIDEBAR_VIEWS`. The settings are `appearance.layout` and `appearance.rail_stack`
+`SIDEBAR_VIEWS`.
+
+The adapter's four actions are `sidebarShow(view)` (reveal a view),
+`sidebarToggle(view)` (a header click), `sidebarCollapse()` (`⌘B`) and
+`syncSidebarRail()` (badges or workspaces changed, which also paints
+`#layout-rail` and Tabbed's `#layout-tabs`); the plan they apply is the pure
+`sidebarPlan`. Nothing else arranges the sidebar — a source test fails a
+header click or a "reveal this section" that bypasses them. Whatever the
+layout, `state.wfOpen` / `notesOpen` / `keepersOpen` stay the one answer to
+"is that list expanded": the other layouts drive them (`managesSections`),
+while `classicOpen` keeps Classic's own set (restored on return, and the one
+persisted), so the refresh guards that read them need no layout awareness.
+The stack's sizes are its flex weights only, never Classic's px heights,
+which a source test pins too. A view the app turns off (Teams, while
+`teams.enabled` is off) is passed to the model as `hidden` (`sidebarHidden()`;
+Dock drops its column through `layout-view-teams`). Each side folds on its
+own (`setSidebarCollapsed(collapsed, sides)`). Both right-panel openers go
+through `rightPanelOpening(which)`, which asks the pure
+`rightPanelsAfterOpen` what must make room. Topbar's drop-down and drawers
+lie over the panes, so they hide the native browser webviews while out, and
+`syncBrowserWebviews` stands down while `overlayOut()` holds (the Settings
+modal, Topbar's drop-down, a drawer, the rail's ⚙ popover): any refresh's
+`fitAll` would otherwise show a webview over them. The settings are `appearance.layout` and `appearance.rail_stack`
 (GUI-local, in `gui-state.json`; retired layout ids are rewritten by the blob
 migration, `retire_layouts` in `config/migrate.rs`).
 
@@ -162,6 +199,43 @@ Workspaces each own a pane layout *and* their sessions.
   nobody clicked for (check runs, autopilot, auto-applied rounds) join the
   workspace holding the item's tab or its earlier agents.
 
+**How it is built.** A workspace persists session ids twice in
+gui-state.json — its pane slots and its ownership list (`w.sessions`) — and a
+conversation id is not stable (`/clear` and `--resume` move it:
+[sessions.md → *Building the list*](sessions.md#building-the-list)), so both
+are resolved forward together. In `gui/dist/ws-ownership.js` (pure, tested),
+`persistedSessionIds` hands `resolve_session_ids` the panes **and** the
+ownership at restore, and `ownershipTransfers` / `pruneOwnership` make the
+refresh sweep move ownership to the resolved id instead of dropping it; a
+failed resolve defers the prune a tick rather than calling the session gone.
+Resolving the panes alone would leave a forked session's old id in the
+ownership list, pruned as gone after three refreshes, and its current id,
+owned by nobody, under UNASSIGNED on every relaunch.
+
+A launch belongs to the workspace it was clicked in: every launcher reads
+`ws()` before its first await and passes it as `openSession(…, { home })`
+(shells too). When `home` is not on screen, the session is claimed and placed
+in its pane there (`pendingOpens`) and opens on the next `switchWorkspace`.
+Launches nobody clicked for use `wfHomeWs`. An item's agents are known from
+the registry: `ClashSession.workflow_item` (`<project>/<slug>`, set by
+`spawn_item_session`) is stamped onto `Session.workflow_item` in Phase 5.8 of
+the session list, and moving a workflow tab passes them all as
+`moveTabToWorkspace`'s `along`. Sessions launched before the field existed
+carry none and stay where they are.
+
+Tab ownership has three guards: every opener claims (`openSession`,
+`openBrowserTab`, `openViewTab`); `enforceTabOwnership` runs before every
+strip and pane paint, adopting an orphan into the workspace whose pane holds
+it and emptying any pane that shows a tab owned elsewhere; and the
+session-list prune never drops an *open* tab's id (`pruneOwnership`'s
+`keep`), since losing the owner would hand the tab to whichever workspace is
+on screen. `gui/tests/app_source.test.js` pins it (*tabs never mix across
+workspaces*). On relaunch `restoreWorkspaceSessions` reopens the tabs that
+were not in a pane behind the panes of their workspace (`openingBehind` turns
+`assignToFocusedPane` into a strip repaint for them); which view tabs come
+back is the one list `TabOrder.RESTORED_VIEWS`, read by both the save and the
+restore.
+
 ### Split panes
 
 Panes nest freely, like iTerm.
@@ -181,6 +255,33 @@ Panes nest freely, like iTerm.
 - `⌘⇧↩` (or a double-click on the pane title) zooms.
 - `⌘⌥←/→` cycles focus.
 - Drag a divider to resize; the layout persists per workspace.
+
+**How it is built.** `w.panes` is the flat list of pane contents that focus,
+zoom, restore and every open path index into; `w.layout` is a tree of
+`row`/`col` splits whose leaves name those indices (pure model
+`gui/dist/pane-layout.js`, `gui/tests/pane_layout.test.js`), rendered by
+`renderPanes` as nested flex boxes with an in-flow divider between children.
+A mutation that changes the pane *count* updates both (`splitFocusedPane`,
+`removePane`, `applyPaneDrop`); one that forgets degrades to the balanced grid
+through `ensureLayout` and loses no pane. Every mutation returns the
+`canonical` pane order (leaves in reading order), which is what `⌘⌥←/→`
+follows. `PaneLayout.dropTarget` ports iTerm2's `SplitSelectionView` half
+picker (diagonals, a dead zone near the centre, hysteresis), so every point of
+a filled pane is a split — a swap zone in the middle lands drops where nobody
+meant them. The 24 px band along the area's own edges splits the root
+(`dropOnEdge`), offered only where that differs from splitting the pane under
+the cursor. Closing a tab empties its pane (`dropTerminal`); only removing a
+pane or dropping it on the tab strip collapses it (`closePane`). A lone or
+zoomed pane *is* the `.pane-root`, hence the rule `#terminal-host >
+.pane-root` (a plain `.pane { position: relative }` would shrink it to its
+content). The drag is pointer-driven, not HTML5 drag-and-drop: WebKit's drag
+session and the native browser webviews lose drops, and a drag over a
+terminal with mouse tracking on would be reported to the agent. So a
+`.pane-drag-layer` covers the panes while dragging and hit-testing reads pane
+rects; `renderTabs` / `renderPanes` defer while `paneDrag` is set (a repaint
+shifts the layout under the cursor), browser webviews hide at drag start, and
+the release's `click` is swallowed so a drag never also assigns a tab. The
+legacy `colFracs` / `rowFracs` of the old grid only seed the fallback, once.
 
 ### Tabs
 
@@ -279,7 +380,18 @@ elsewhere is described in [sessions.md](sessions.md).
   menu, and `⌘R`
   reloads the focused session. Busy sessions are skipped by group reloads, and
   an individual reload asks first. Wild rows get no reload (take-over is their
-  action).
+  action). `reloadSession` (`gui/dist/app/sidebar.js`) calls `reload_session`
+  — the stash's graceful kill, a wait until the daemon reports the PTY gone
+  (or `open_session` would re-attach the dying one), and `idle` written — then
+  `dropTerminal` and `openSession`, which resumes the latest conversation
+  (`resolve_resume_id`), so the frontend passes no conversation id. *Busy* is
+  `isActivelyWorking` (Starting, Running, Thinking, Waiting, Prompting): a turn
+  in flight has no persisted id yet. The TUI's `R` is the same operation in the
+  reducer (`AgentAction::ReloadSession` → `DaemonKill`, `AwaitSessionExit`,
+  `MarkSessionStarting`, `DaemonStart`), never the stash's `TerminateProcess`,
+  whose `idle` write lands after the old process dies, i.e. on the restarted
+  one. A kill, stash or reload never touches the session's folder: no worktree
+  removal, no tmux kill (`session_ops::finish_kill`).
 - **Details panel** (ⓘ): status, branch, project, CWD and summary, plus
   *Ports*, *Open in IDE* and *Open in browser* (the PR, the diff on GitHub, or
   the repo), and the **Terminal / Conversation** switch for the session's tab
@@ -313,14 +425,53 @@ elsewhere is described in [sessions.md](sessions.md).
   is typed into the session, escaped like iTerm2 does — Claude Code and OMP
   attach a dropped image. The window has native file drops off (in-app
   drag-and-drop needs it), so the page gets the file's bytes without its path:
-  clash stores a copy under `~/.clash/drops/` (kept 7 days, 64 MB max)
-  and types that path instead.
+  `wireTerminalDrop` (`gui/dist/app/files.js`) types the `file://` paths when
+  the drop's `text/uri-list` carries them, and otherwise clash stores a copy
+  under `~/.clash/drops/` (`save_dropped_file`, kept 7 days, 64 MB max, the
+  name reduced to `[A-Za-z0-9._-]` so the typed path never needs quoting)
+  and types that path instead. A document-level `dragover`/`drop` guard for
+  file drags stops a drop that misses a terminal from navigating the webview
+  to the file.
 - **International layouts**: ⌥ composes characters (`{`, `[` on AZERTY).
   *⌥ sends Esc (Meta)* keeps ⌥+letter as Meta.
 - **Notifications**: a desktop alert fires when a session starts waiting or
   errors (not while the window is focused). Any process can raise one with
   `printf '\e]777;notify;Title;Body\a'` (OSC 9 / 777), at most one per
   session every 5 s.
+
+**How it is built** (`gui/dist/app/terminals.js`):
+
+- **⌥-composed characters** are sent to the PTY by the key handler itself
+  (`send_input`). With `macOptionIsMeta` on, xterm would turn them into Esc
+  sequences, and returning `false` from the custom key handler does not help:
+  WKWebView fires no keypress for ⌥ combos, and xterm's input-event fallback
+  drops an insertText preceded by a keydown (`!e.composed ||
+  !this._keyDownSeen`). ⌥+letter still goes through xterm as Meta while
+  *⌥ sends Esc (Meta)* is on; off, letters are sent directly too.
+- **⌥-drag selects** because of `macOptionClickForcesSelection: true`: Claude
+  Code turns mouse tracking on (`?1000h` / `?1006h`), so xterm reports a plain
+  drag to it and selects nothing, and ⌘C then copies nothing or a partial cell
+  run. The option is mouse-only and does not touch `macOptionIsMeta`. The TUI
+  attach needs no equivalent: it is raw passthrough, and the host terminal
+  owns selection and paste.
+- **PTY I/O is byte-faithful in transit** (input: `send_input` → base64
+  `Request::Input` → raw write; output: base64 → `Uint8Array` → `term.write`,
+  which decodes UTF-8 and buffers split sequences). Garbled multibyte text
+  comes from the child's locale ([development.md → *Process environment*](development.md#process-environment)),
+  never from the transport.
+- **`.pane { overflow: hidden }`** clips the terminal at the pane. FitAddon
+  sizes rows from the CSS cell height, while xterm renders each row rounded to
+  device pixels, so the rows can overrun the container by a sliver that grows
+  with the row count; unclipped, it pushes the bottom line out of the window
+  in a tall single pane on a Retina screen. `.xterm-viewport` still scrolls the
+  scrollback.
+- **WebGL** (`gui/dist/vendor/addon-webgl.js`, `@xterm/addon-webgl` 0.18.0,
+  the build matching the vendored `@xterm/xterm` 5.5.0) is attached by
+  `attachWebgl` once the terminal is mounted: the DOM renderer leaves stale,
+  half-refreshed glyphs under rapid redraws such as spinners and status lines.
+  A lost context is reacquired twice, 1.5 s apart, then the terminal stays on
+  the DOM renderer; each step is logged. `syncTerminalRenderers` gives a
+  context only to terminals on screen.
 
 ### Terminal output
 
@@ -344,6 +495,17 @@ arrives while a reply is in flight is batched into the next one.
 **Do not stream anything through events.** An event is fine for something
 that happens a few times a minute (attention, launch stages, workflow
 changes); anything that fires per chunk or per frame belongs in a drain.
+Tauri's `Channel` is no way out: it also evaluates a unique script per
+message. What pins the source is the function literal — a plain
+`evaluateJavaScript("f(...)")` does not leak. The retained scripts show up as
+`JSC::StringSourceProvider` instances in `heap <WebContent pid>`.
+
+Two related measurements, so nobody chases them again: an off-screen
+terminal's WebGL buffers are already reclaimable by WebKit (the per-terminal
+release in `syncTerminalRenderers` is about WebKit's ~16-context limit, not
+memory), and detaching and re-inserting an iframe 200 times does not grow
+memory (`renderPanes`'s no-op skip and the lazy rebuild of hidden workflow
+tabs save CPU and re-rendering, not RAM).
 
 ## Browser and links
 
@@ -359,6 +521,64 @@ browser*. It applies to every link clash opens: terminal URLs, PR buttons and
 chips, listening ports, and links in rendered plans and reviews. A link opened
 in clash goes to a new split beside the current session. Non-web links
 (`mailto:`, `tel:`, `file:`) always go to the system.
+
+**How a browser tab is built.** Each browser tab is a native child webview
+(`Window::add_child`, tauri's `unstable` feature, labelled
+`embedded-browser-<tab>`, never reused), created the first time the tab is
+visible and positioned over the tab's `.b-slot` element. `syncBrowserWebviews`
+(called from `fitAll` on every layout change) reports each slot's rect to its
+webview and shows or hides it; the frontend owns visibility. A native webview
+is not in the DOM's stacking context, so no in-app element (dialog, menu,
+toast) can render above it whatever its z-index: anything that opens over a
+browser tab hides the webviews (`hideBrowserWebviews()`) and calls `fitAll()`
+when it closes. On macOS the window uses a full-size content view, so in
+windowed mode WKWebView insets the page by the title-bar height (~32px) while
+a child webview's coordinates start at the window's top: placed with raw
+`getBoundingClientRect` values it lands a title-bar too high and covers the
+tab's chrome strip (invisible in fullscreen, where the inset is 0).
+`browser_coord_offset()` measures the main webview's frame and
+`safeAreaInsets` live, and every `browser_open` / `browser_set_bounds` adds
+it.
+
+Four more rules for browser webviews:
+
+- The `.dialog-backdrop` builders (`uiConfirm`, `uiPrompt`, `uiAlert`,
+  `uiChoice`, `wfComposeChangeRequest`, `pickFontFamily`) and
+  `showNewSessionModal` pair the hide with the `fitAll()`. A dialog that
+  forgets is invisible only while a browser tab is open, so a casual test
+  passes; a modal that "opens behind the page" is this, not a z-index bug.
+- **Never call `Webview::url()` on a browser tab.** wry's macOS
+  implementation unwraps WKWebView's `URL`, which is nil until the first
+  navigation commits; the panic lands on the event-loop thread, aborts the
+  app, and repeats at every launch through the tab saved in gui-state.json.
+  `browser_get_url` reads the property through `with_webview` with a nil
+  check.
+- **Every browser webview is built by `browser_builder`** (main.rs), on the
+  named store `browser_signins::STORE`: WebKit's *default* store does not
+  persist clash's cookies, so a tab built any other way is signed out at every
+  launch. Imported sign-ins go in through `set_cookie` on that store, and the
+  first tab of a launch shows `about:blank` until they are in, because webview
+  messages run in order.
+- **No `data:` URLs.** tauri refuses them at webview creation without its
+  `webview-data-url` feature (not enabled), and WKWebView drops multi-MB ones
+  silently. A generated page belongs in an in-app tab (the local diff is one)
+  or behind a custom URI scheme (tauri's `register_uri_scheme_protocol`;
+  clash registers none today).
+
+**How links are routed.** Every link goes through `openLink(uri)` /
+`openLinks(uris)` (`gui/dist/app/core.js`): terminal hyperlinks (OSC 8 through
+`linkHandler.activate`, plain URLs through `registerLinkProvider`), PR buttons
+and chips, the session details' forge rows and ports, and links in rendered
+markdown. `resolveLinkMode` is the one decision (`state.settings.linkOpen`:
+`ask` | `embedded` | `external`; *ask* is a `uiChoice`, which returns the
+picked value or null), made once per batch by `openLinks`, which keeps the
+layout rule: the first link splits, the rest open as background tabs, and an
+already-open URL is left alone. `gui/tests/open_link.test.js` fails any
+`openBrowserTab(<url>)` outside those two — calling it directly bypasses the
+setting. The two exceptions: the blank-tab action passes `null` (not a link),
+and `browser-open-tab` (a `target=_blank` inside a browser tab) stays in the
+panel, being the browser's own behaviour. The legacy `embedLinks` boolean is
+migrated in `applyWorkspacesData` ([configuration.md](configuration.md)).
 
 ### Browser sign-ins
 
@@ -412,6 +632,10 @@ The page is untrusted, so everything it answers is treated as data:
 - The message says the element's content comes from the page and is data,
   not instructions, and fences the HTML with more backticks than the page
   used, so the page cannot close the fence.
+- The frontend never builds the message: `sendPickedElement` asks
+  `design_pick_message` (`pick_prompt`) for it and pastes it with
+  `term.paste`, never typed and never followed by Enter — a source test in
+  `gui/tests/app_source.test.js` pins paste-not-type.
 
 ### Agents in the browser
 
@@ -503,7 +727,19 @@ the tab choice, the answers as text) and `infrastructure::browser_agent`
 (the socket round trip, saving screenshots); the app side in
 `gui/src-tauri/src/browser_agent.rs` and `page_js.rs` (scripts and snapshots
 on both WebKits); the frontend in `gui/dist/browser-agent.js` (pure) and
-`gui/dist/app/browser-agent.js`.
+`gui/dist/app/browser-agent.js`. In the pure half, `Request::validate` holds
+the request caps, `decide` the permission rule (grants per session until
+quit), `pick_tab` the tab choice, `may_close` the rule that a session closes
+only tabs it opened, and `render_outline` and its siblings turn a page's
+answers into bounded text. The three `browser.*` settings are GUI-local and
+reach the backend through `browser_agent_settings` whenever they change. The
+app asks the frontend over a `browser-agent` event, answered by
+`browser_agent_reply`. The isolated world is a `WKContentWorld` on macOS and
+a named world on WebKitGTK, and `page_js` is the one place scripts and
+snapshots meet either WebKit (`callAsyncJavaScript` /
+`call_async_javascript_function`, `page_js::snapshot`). An agent's tab is
+created hidden (`browser_open`'s `hidden`), and `browser_agent.rs`'s `Page`
+enum runs every step on either engine, clash's tabs or Chrome.
 
 #### Browser tools in every agent
 
@@ -658,6 +894,46 @@ explorer docked to the right of the panes.
   reveal in Finder, and for folders *New terminal here* and *Show as root*.
   Dragging a row into a terminal types its path.
 
+### How the Files panel works
+
+The core is shared, so a TUI view could reuse it; only the GUI has the panel.
+
+- **Pure half**, `application::explorer`: the listing order, the parse of
+  `git status --porcelain=v1 -z -b` (its paths are relative to the repository
+  root, so they are rebased onto the panel's root with `--show-prefix`), the
+  fuzzy file ranker, the preview decision, search in files (`Matcher` /
+  `line_matches`: plain text, ASCII smart case, whole words) and
+  `is_definition`, the line-shape heuristic behind go-to-definition — no
+  language is parsed.
+- **IO half**, `infrastructure::explorer`: `read_dir` plus one batched
+  `git check-ignore --stdin` per listing; `git ls-files -co
+  --exclude-standard` as the finder's index (a bounded walk outside a
+  repository); `search_files` (`explorer_search`), which reads that index on
+  a few threads, bounded per file and per search, and stops when a newer
+  search starts; previews; and the editor's save, `write_text`
+  (`explorer_write`). It all blocks, so every `explorer_*` command runs on
+  the blocking pool.
+- **A save never overwrites an agent's write.** A preview carries a content
+  `stamp`, and a save naming a stale one is refused `changed-on-disk:` (the
+  pure `write_refusal`), because agents write the same files; the editor
+  then asks to overwrite or reload.
+- **A text file's tab is the editor**: a transparent textarea over the
+  highlighted code — no editor component and no language server, by choice.
+  Keys, pairs, comments, undo history and line endings are the pure
+  `gui/dist/file-edit.js`. The editor's state lives on the tab entry, so a
+  rebuild keeps unsaved text; a clean editor follows the disk from the
+  panel's poll (`refreshCleanEditors`), and `closeTab` asks before dropping
+  unsaved text. Search results and go-to-definition (`goToDefinition`: one
+  declaration jumps, several are listed in the panel) are decided by the
+  pure `gui/dist/file-search.js`.
+- **Frontend**: the pure `gui/dist/files.js` (`gui/tests/files.test.js`) and
+  the *Files panel* section of `gui/dist/app/files.js`;
+  `gui/tests/files_smoke.test.js` runs every function of that section
+  against a stub DOM and fails when a new one is not listed.
+- **Polled, not watched**: every 4 s (`FILES_POLL_MS`), only while the panel
+  is open and the window visible. A recursive watcher on a checkout would be
+  flooded by its build output.
+
 ## Conversation and subagents
 
 A session's transcript reads as turns, the same way a keeper's runs are read
@@ -795,7 +1071,36 @@ until pointed at; `syncFaceButton` in `gui/dist/app/conversation.js`). The new-s
   list stacks above it.
 
 Hermes keeps no transcript file, so its conversation is built from its
-messages: one turn per prompt, with no tool calls.
+messages: one turn per prompt, with no tool calls (`turns_from_messages`).
+
+The pieces:
+
+- **Backend.** `application::activity::parse_transcript` reads the turns
+  under `TRANSCRIPT_CAPS` (whole texts, call ids on steps; a keeper's runs
+  keep `RUN_CAPS`). `infrastructure::activity::transcript` reads the newest
+  turns from the file's last 8 MB, parsed again only when its stamp
+  (`file_stamp`: size and time) changes, behind `get_session_turns`;
+  `wait_for_turns` holds a read. Subagent cards are `agent_summary`, from
+  each subagent's `.meta.json`, behind `get_subagent_cards`; pictures are
+  `get_session_image` (the phone's `/image` route).
+- **Faces.** `setSessionFace` / `applySessionFace` in
+  `gui/dist/app/conversation.js` cover the attached terminal with
+  `sessionConversation`'s view; the model is `faceOf` / `withFace` in
+  `gui/dist/conversation.js` (`gui/tests/conversation.test.js`). The phone
+  opens a session on its conversation unless told otherwise (`remoteFace` in
+  `remote-model.js`), with the same switch to the terminal.
+- **The shared view.** `gui/dist/conv-view.js` reaches its page only
+  through the host given to `ConvView.create` (`ConvView.HOST`, pinned by a
+  test). The desktop's *Conversation view* section of
+  `gui/dist/app/conversation.js` is only that wiring (`conversationView()`);
+  the phone's `remote.js` supplies `convInvoke`, which maps every command to
+  a route (`convRequest` / `CONV_ROUTES` in `remote-model.js`), and
+  `gui/tests/remote_model.test.js` fails a command the view sends that has
+  no route. `gui/tests/conversation_smoke.test.js` fails a function of the
+  view or its wiring it does not run, and a global the view calls that only
+  a desktop script defines: the phone loads fewer scripts, so that call
+  would be a `ReferenceError` there, at click time. The icons both pages
+  draw are `gui/dist/icons.js`.
 
 ### Composer
 
@@ -1198,6 +1503,20 @@ level the transcript last records (`null` for Hermes and when none is recorded).
 The attached terminal is unchanged: typing there is `send_input`, and the
 composer needs no `attached` entry.
 
+The pieces: `console(kind)` returns the `AgentConsole` (its `Interjection`,
+`model_switch`, `effort_switch` and the rest), and nothing else matches the
+agent kind for prompting. The decisions are pure in
+`application::conversation_input` (`decide`, `key_plan`, `dialog_plan`,
+`screen_panel`; the question on screen is `application::remote::screen_prompt`,
+shared with the phone); the effort the chip shows is
+`activity::latest_effort`; the `/` menu is `application::slash_commands`
+(pure) and `infrastructure::slash_commands` (the command files and
+`skill_catalog`'s skills). `gui/src-tauri/src/conversation.rs` carries it
+all out through `write_session_input` and `watch_screen` (`main.rs`), the
+same writes the phone's routes use, so no terminal need be attached. Every
+write stamps the one `InputLog`, and readiness reads only statuses sampled
+after the last write.
+
 ## Diff viewer
 
 One viewer shows every diff of a folder: a session's **±** (*Diff* in the
@@ -1243,6 +1562,15 @@ in `gui/dist/diff-view.js`).
 A workflow item's **Diff** tab has the same file list, filter, status badges,
 change bars, changed-word highlights, wrap and expand/collapse controls. It
 stays unified because line comments anchor to unified rows.
+
+The pieces: the pure `gui/dist/diff-view.js` (status, split pairing, word
+marks, the navigator tree, the compare choices, blame rows;
+`gui/tests/diff_view.test.js`) and its wiring `gui/dist/app/diff-viewer.js`,
+over the `diff_dir`, `git_refs`, `git_log` and `git_blame` commands. Every
+diff's argv is built by `git::DiffTarget` + `diff_args`, and every revision
+passes `valid_rev` first, so none can be read as an option;
+`infrastructure::git_log` parses refs, logs and blame. The workflow Diff tab
+reuses the navigator and the word marks.
 
 ## Scratches
 
@@ -1347,6 +1675,29 @@ until the row changes, `⇧Z` for an hour (`z` unsnoozes in the Snoozed view),
 `f` queues a follow-up, `/` jumps to the search box (`Esc` or `↓` back to the
 list).
 
+**How it is built.** The inbox is a pure fold over `state.sessions` and
+`state.workflows` in `gui/dist/attention.js` (`gui/tests/attention.test.js`)
+— no backend of its own, and GUI-local like `wf-prs.js`, since half its rows
+are workflow items. Rows are ordered by band first and age second, so a held
+approval never sinks below a day-old idle session, and an item with two
+reasons stays one row, or the count would mean nothing. Session stamps are
+local time at minute resolution (`Session.last_modified`) while item stamps
+are epoch millis; `parseStamp` turns both into millis before any comparison,
+because comparing the two spellings as strings sorts every session ahead of
+every item. The page repaints from `syncInbox()` on both refresh paths (the
+session poll and the workflow list), and the lazy PR poll counts an open
+inbox page as "on screen", or its PR bands would go stale while it is the
+only thing showing. Sections (`INBOX_GROUPS`), chips, search and each row's
+actions (`rowActions`, `problemPrUrls`) are decided by the pure `inboxView`;
+the header is built once and kept on the element (`el._inbox`), so a repaint
+never steals the search field's focus. A snooze is pinned to the row's
+`rowSignature` (status, last activity, reasons), so any change brings the row
+back; the badge and the rail count `inboxActiveRows()`, never the raw rows.
+`inbox.snoozes` is a top-level field of gui-state.json (like `tour`), never
+inside the validated settings blob, and `pruneSnoozes` keeps the snooze of a
+row that is merely absent — a list still loading — for a week, so a reload
+does not bring back everything you set aside.
+
 ### Stream and List
 
 The inbox opens as the **stream** (*Stream | List* in its header, remembered
@@ -1378,6 +1729,13 @@ too: right does the main action, left puts it off. **Mark as read**, at a
 card's foot beside *Open*, is the same put-off as one click — nothing is
 sent or opened, and it comes back only if its row changes (it is listed
 under the cards, and in the List's **Snoozed** chip, to bring back sooner).
+
+The Inbox's stream and home (a lone empty pane: the same stream with a talk
+box) are both `StreamView.create` over one desktop host (`deskStream` in
+`gui/dist/app/inbox.js`), the phone's view included. A host must give every
+name in `StreamView.HOST` — `gui/tests/stream_view.test.js` pins it for both
+pages — and a stream is mounted *inside* its scroll box, because the view's
+root grows with its cards.
 
 ## Machines
 
@@ -1414,6 +1772,38 @@ It is safe to leave running:
 - the queue is in memory for that clash instance;
 - every delivery is announced by a toast.
 
+### How delivery works
+
+The queue is pure, `application::prompt_queue`, and shared by both frontends:
+the queue itself (per session, first in first out, at most `MAX_QUEUED`), the
+delivery decision (`is_ready`, and `take_due`, which pops what is due) and the
+bytes written (`pty_paste`). Each frontend holds a `PromptQueue` and drains it
+in its own refresh — the TUI in `app.rs`'s session refresh, the GUI in
+`list_sessions` — through the one write, `session_ops::deliver_follow_ups`;
+only how the outcome is told differs (a toast in the TUI, an event in the
+GUI). The GUI's drain runs only as often as its frontend polls, which is why
+a delivery is announced by an event rather than assumed.
+
+Each rule below is pinned by a test, and each is there for a reason:
+
+- **Never while `Prompting`.** The Enter that ends the paste would accept a
+  tool-approval dialog nobody read.
+- **Two consecutive `Waiting` samples**, or one where the agent is surely at
+  its prompt (`Session.at_prompt`, set by `session_list::mark_at_prompt`: the
+  daemon saw its input box, or its status hook said `waiting` no earlier than
+  its transcript's last write). The daemon's screen detector calls eight
+  silent seconds "waiting", so a single sample can land in the middle of a
+  turn.
+- **A bracketed paste plus exactly one CR, with control bytes stripped when
+  the prompt is queued.** An `ESC[201~` in the text would end the paste early
+  and turn the rest into keystrokes, and stripping at delivery instead would
+  let the UI list something other than what gets sent.
+- **In memory, per instance.** A queue belongs to the process whose daemon
+  owns the PTY; a shared queue on disk would let one instance fire into
+  another's session.
+- **A failed write drops the entry, never retries it.** The session is still
+  idle on the next tick, so a retry would loop without bound and unseen.
+
 ## The WORKFLOWS header
 
 Three buttons: **⊞** opens the board, **☑** turns on selection (tick several
@@ -1421,7 +1811,7 @@ items to delete them), **+** a new item. The list refreshes itself on every
 change on disk. What belongs to no item
 is in Settings → **Tools**: *View skills* and *Clean up worktrees…*. The board and the PR dashboard are two views of the same items, so
 each carries a **Board | Pull requests** switch at the top that opens the
-other; *Explain a PR…* is on the PR dashboard. In the Rail layouts the
+other (`wfBoardSwitch`); *Explain a PR…* is on the PR dashboard. In the Rail layouts the
 Workflows icon's right-click offers new item, board, pull requests and select. Everything else is in [workflows-guide.md](workflows-guide.md).
 
 ## Keepers
@@ -1687,6 +2077,33 @@ The same from a terminal:
   It only lists; freeing is done from the dialog, or with
   `clash worktrees clean` for worktrees.
 
+**Where the code is.** GUI commands `gui/src-tauri/src/resources.rs`, model
+`gui/dist/resources.js`, wiring `gui/dist/app/resources.js`.
+
+- *Memory and CPU*: one `ps` snapshot, attributed to each daemon terminal by
+  ppid descendants (pure `application::resources::snapshot`; `machine_cpu`
+  sums every process, `cpus` is set by the caller from
+  `infrastructure::resources::cpus`). `may_stop` refuses a terminal's root or
+  anything outside a terminal, and is checked again on a fresh snapshot
+  before the SIGTERM.
+- **One sampler**, `resLive` (`resWatch`/`resSample`, history from the pure
+  `resRecord`), feeds the pill (`resPulse`), the dialog's tab and the
+  Inspector's card (`sessionResView`). A view that polls on its own breaks
+  the promise that the three agree.
+- *Disk space*: pure `application::disk_space`, IO `infrastructure::disk_space`,
+  every subprocess through `run_bounded`. Each of `disk_space::BUILD_DIRS`
+  has a `keeper::CLEAN_COMMANDS` rule (a test pins it), so a keeper with
+  `mayClean` can free what the tab lists. A spot is an id (`Clean::parse`),
+  checked again at run time; it is in use while a running session's cwd is
+  inside it (`infrastructure::worktree_cleanup::running_agents`).
+- The scan's state is the module-level `diskScan`, never the dialog's, so it
+  goes on with the dialog closed (pinned by a test). Pause, resume and stop
+  ride a `connections::RunControl` held per scan token
+  (`disk_space_scan_control`); `run_controlled` SIGSTOPs or kills the process
+  group, and a stopped scan answers `stopped`. The list's picks, bars and
+  sentences are pure: `spaceView`, `spaceQuickPicks`, `spaceVolume`,
+  `spaceBreakdown`, `spaceInsights`.
+
 ## Choosing a model
 
 Every place a model is picked shows it the same way: the keeper editor, Settings
@@ -1851,11 +2268,43 @@ layers never jump. Under *Reduce motion* nothing moves and the glow holds
 still. The phone page follows the same rule with its machine's sessions while that
 machine has the setting on. The rule is the pure `backdropMood` in
 `gui/dist/backdrop.js`, shared by both pages; the tempo is the layers' Web
-Animations `playbackRate`, so it changes without restarting them.
+Animations `playbackRate`, so it changes without restarting them — which is
+why the layers are real elements and not `body::before`.
 
 The **font picker** lists the installed families, each previewed in its own
 face and tagged *mono* or *proportional*. *Monospace only* is on by default, and
 *Custom…* takes a full CSS font stack.
+
+**How it is built.**
+
+- **Themes.** `THEMES` (`gui/dist/app/terminals.js`) feeds both the chrome's
+  CSS custom properties in `:root` and xterm's `TERM_THEME`; they move
+  together, or a switch leaves half the window in the old palette. No rule
+  hardcodes a colour: `--bg-raised` (menus, toasts, code), `--on-accent` (text
+  on an accent or red fill, from the accent's luminance), `--scrim` and
+  `--shadow-*` exist so light themes need no per-rule overrides, and
+  `:root.theme-light` covers what a colour cannot. `TERM_THEME` is a `let`,
+  read when a terminal is built and reassigned by `applyTheme`, which also
+  pushes `term.options.theme` to open terminals and clears the WebGL texture
+  atlas (it caches glyphs in the old colours). A theme without `ansi` keeps
+  xterm's built-in palette, as clash dark does.
+- **A setting** is a row in `index.html`, a default plus a validated load line
+  in `applyWorkspacesData` (`numSetting` for numbers), a line in
+  `syncSettingsUi`, and one `bindNumberSetting` / `bindChoiceSetting` call.
+  `option:` applies the value live to every open terminal as an xterm option
+  (`applyTermOption`), with `refit: true` when it changes cell metrics (font,
+  line height, letter spacing) so cols and rows are recomputed. A terminal
+  option also belongs in the `new Terminal({…})` block, or new terminals miss
+  it. xterm ignores an unknown option name silently: check it against
+  `gui/dist/vendor/xterm.js`.
+- **The font list** is the union of `list_font_families` (AppKit's
+  `NSFontManager.availableFontFamilies`, run on the main thread through
+  `run_on_main_thread` and a channel, since AppKit is main-thread-only and a
+  command runs off it) and a curated set confirmed with `document.fonts.check`.
+  Neither suffices alone: macOS does not enumerate `SF Mono`, the default,
+  though the webview renders it. *Mono* is a canvas width measurement
+  (`iiii…` against `WWWW…`), not a name match, which on a stock Mac misses
+  Menlo, Monaco and SF Mono.
 
 ### Connections
 
@@ -1899,6 +2348,31 @@ The pure model is `application::connections` (rows from facts) and
 `infrastructure::connections`, each bounded by a timeout and run off the
 async workers.
 
+- **Rows.** `application::connections` turns `Facts` into rows (`status`:
+  off / ready / working / failing, a summary, a fix) and holds the check
+  parsers. `infrastructure::connections` gathers the facts and runs the
+  checks (`test`); every subprocess goes through `run_bounded`, so none
+  outlives its timeout, and each answer is cached against a stamp of the
+  settings it ran on. A webhook's *Test* posts only with `send`, which the
+  page confirms first. The commands are `gui/src-tauri/src/connections.rs`,
+  on the blocking pool.
+- **The page model** (`gui/dist/connections.js`) holds the pills, actions and
+  guides, the first-launch `setupChecklist`, the keeper editor's
+  `keeperConnNeeds`, `ticketTracker`, `itemOverride` and the ssh checklist.
+- **Cards are static rows** in `index.html` (`data-conn`), so the settings
+  search and `gui/tests/settings_modal.test.js` cover them. A new connection
+  is a row in `status`, a card and a guide. Agent rows are the exception: each
+  harness brings its own (`Harness::status_report`, `install_command`,
+  `setup_guide`), the rows carry `agent`, `installable` and `guide`, and
+  `ensureAgentCards` makes their cards.
+- **Hints elsewhere** are `connHintsEl` (`gui/dist/app/connections.js`),
+  which parks its dialog while Settings is open.
+- **Per-item overrides exist only on workflow items** (PR skill, PR stacking,
+  ticket key), each shown with its default and *Use the default*
+  (`wfOverrideNote`). Nothing global lives on an item; keepers, teams and
+  Insights have none.
+- **Command line**: `clash connections [--test] [--json]`.
+
 The agent cards and their hook cards are not written into the page. Each
 agent CLI's harness brings its rows: its name, its install command, its setup
 steps, and how its live status is reported. The page makes a card for every
@@ -1930,6 +2404,58 @@ top-level `setup.seen` of `gui-state.json`, like the tours.
   the relaunch in `clash.log`.
 - Symlinked installs are followed. On macOS the binary inside `Clash.app` is
   replaced, its version bumped and the bundle re-signed.
+
+### Quitting and restarting
+
+How it is built (`gui/src-tauri/src/main.rs`, `src/infrastructure/update.rs`):
+
+- **Every exit route stashes**: the window's `CloseRequested`,
+  `RunEvent::ExitRequested` (tauri's own exits, ⌘Q) and `RunEvent::Exit`.
+  AppKit's `terminate:` (the Dock's Quit, logout, an AppleScript or MDM quit)
+  reaches tauri as `applicationWillTerminate` → `LoopDestroyed` →
+  `RunEvent::Exit` with no `ExitRequested`, and AppKit calls `exit()` right
+  after; `Exit` stashes while `SHUTDOWN_BEGAN` is still false. An unstashed
+  exit kills the PTYs by SIGHUP mid-write, and the conversations come back
+  errored instead of resumable.
+- **Exits are logged** by an `atexit` hook (`install_exit_diagnostics`):
+  `exit: process exiting` after clash's shutdown, else an `ERROR` naming the
+  thread that called `exit()` with its backtrace; the panic hook logs too, as
+  a Finder or Dock launch has no stderr. The hook must not touch thread-locals
+  (`std::thread::current()` panics once the main thread's TLS is gone, and a
+  panic in an `extern "C"` fn aborts), so it names the thread with
+  `pthread_getname_np` and writes clash.log directly, not through tracing.
+- **The stash runs once per process**: `stash_and_wait` swaps
+  `GuiState::stashed` before its first `await`, and every later caller
+  returns at once. A second run is not harmless — the daemon keeps listing
+  sessions after they die — and it can hang the exit: when the Tokio runtime
+  stops being driven (as under `AppHandle::restart()` called off the main
+  thread, which parks its caller in `sleep(Duration::MAX)` on a worker), a
+  second stash on the main thread blocks on its first await for good. For the
+  same reason `quit_stash`'s deadline (`QUIT_STASH_DEADLINE`) is a
+  `std::sync::mpsc::recv_timeout`, never `tokio::time::timeout`.
+- **`restart_app` restarts by itself**: `stash_and_wait`, then
+  `relaunch_self` (its own binary, path canonicalized, logged as `restart:
+  relaunched … as pid …`), then `app.exit(0)` down the ordinary
+  `ExitRequested` → `Exit` route, so nothing parks. It does not use tauri's
+  relaunch, which parks as above, reports through the `log` facade clash does
+  not bridge, and refuses an executable path containing a symlink (a
+  `/usr/local/bin/clash-gui` launch would exit and never return, with an
+  empty log). Sessions are stashed before the spawn because the new instance
+  resumes them; a failed spawn returns the error instead of exiting.
+  `the_quit_stash_runs_once_and_cannot_freeze_the_exit` pins these rules.
+- **The frontend flushes first**: the Restart button awaits
+  `flushWorkspaces()` before `invoke("restart_app")`, because no window or
+  webview teardown event reaches the page on that route (the `blur` /
+  `pagehide` / `beforeunload` / `visibilitychange` flushes never run), and
+  gui-state.json is otherwise only as fresh as its last 250 ms debounced save.
+- **An update's restart is run by the *old* binary**, so a fix to restarting
+  is observable one release after it ships: judge a report by the version
+  that was running, not the one installed.
+- **Self-update canonicalizes every target** before replacing it, so a
+  `/usr/local/bin/clash-gui` link updates `Clash.app/Contents/MacOS/clash-gui`
+  and not the link (replacing the link would leave Finder and Dock launches on
+  the old binary for good). It installs the running binary first and the
+  sibling binary wherever it already lives.
 
 ## Keyboard shortcuts
 

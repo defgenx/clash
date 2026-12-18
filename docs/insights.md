@@ -167,7 +167,10 @@ feeds a digest. The GUI lists every analyst in the **main workspace** (the
 one named `main`, else the first): a session clash started for itself is
 part of clash, so the refresh claims any analyst no workspace owns —
 automatic runs and `clash insights run` included — and **Analyze now** claims
-its own at once. One you move to another workspace stays there.
+its own at once (`clashSessionClaims` in `gui/dist/ws-ownership.js`, every
+unowned `started_by: insights` row on each refresh). One you move to another
+workspace stays there. The analyst must never be hidden from the sidebar: an
+automatic run would then be reachable from nowhere but the phone.
 
 A run is **finished** when that file parses, **failed** when its session is
 gone without it (after a 20 s grace), when it is still going after
@@ -383,8 +386,10 @@ emits `insights-changed` when a run starts or settles and after an outcome.
 | Part | Where |
 |---|---|
 | miner, clustering, redaction, suggestion parsing, outcomes (pure) | `src/application/insights.rs` |
+| clash-written prompts and relayed messages | `clash_origin` (markers) and `agent_sender` in `src/application/insights.rs`; `every_clash_generator_is_recognised` runs every prompt generator through `clash_origin`, so a new generator belongs in it or its prompts count as yours |
+| a run's owner | `RunRecord.pid`; `insights_status`'s `running.here` tells the page |
 | transcript reading, run folders, state, skill/CLAUDE.md writes | `src/infrastructure/insights.rs` |
-| usage: report, cost and time rules (pure) / per-CLI readers / IO | `src/application/usage.rs` / `src/application/harness/{claude_usage,omp_usage,hermes}.rs` / `src/infrastructure/usage.rs`, `Runtime::usage` |
+| usage: report, cost and time rules (pure, `build_report`) / per-CLI readers / IO | `src/application/usage.rs` / `src/application/harness/{claude_usage,omp_usage,hermes}.rs` / `src/infrastructure/usage.rs`, `Runtime::usage` |
 | the analyst skill | `skills/clash-insights/SKILL.md` |
 | CLI | `src/main.rs` (`clash insights`) |
 | GUI commands | `gui/src-tauri/src/insights.rs` |

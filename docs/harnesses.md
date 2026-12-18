@@ -23,6 +23,17 @@ A method with a default is one the CLI has nothing for. The defaults are the
 "cannot": no status hook, no transcript, no tool limits enforced, no
 subagent pin. A new CLI implements only what it has.
 
+A session's command line is built in one place, `Agents` in
+`src/infrastructure/agent.rs`, for every agent CLI: `Agents::fresh` starts a
+new session under a clash id, and `Agents::relaunch` / `relaunch_with` resolve
+the id forward (lineage, Claude Code's resume forks), record it, and resume
+the conversation or start fresh under the same id. Every spawn site in both
+frontends and every workflow, keeper, team and Insights launch goes through
+it. The agent is persisted as `agent` on the registry entry (a missing field
+reads as Claude Code) and carried on every `Session`. A spawn passes the
+launch's own `raw_startup`, never a hardcoded PTY mode
+(`agent_spawns_take_raw_startup_from_the_launch`).
+
 `harness::of(kind)` and `infrastructure::harness::of(kind)` are the only places
 an `AgentKind` is matched. `harness::ALL` gives the order every list uses, and
 `harness::descriptors()` turns it into what the frontend reads.

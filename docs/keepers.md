@@ -1701,7 +1701,18 @@ failed, every poll that failed and every stash.
 | The engine: wakes, delivery, sleep, polls, outbox, replies (`KeeperDriver`, `KeeperHost`) | `src/infrastructure/keeper_driver.rs` |
 | The engine end to end (delivery, sleep, hold, pause, clear, trim over a fake host) | `tests/keeper_engine_test.rs` |
 | Autonomy levels and their per-agent flags | `src/application/autonomy.rs` |
-| The editor's agents, models and levels (`keeper_harness_options`) | `src/application/harness.rs` |
+| The editor's agents, models and levels | `application::harness::keeper_options` (`src/application/harness/mod.rs`); desktop command `keeper_harness_options` |
+| When a run is over (pure) | `keeper::settled_since`; Claude Code's transcript rule `src/application/session_work.rs`, read incrementally by `infrastructure::session_work` (jobs count from `Session.spawned_at`); a started session's stash `keeper_driver::stash_finished_starts` |
+| Sessions and keepers: callers, routes back, start slots (pure) | `src/application/keeper_bus.rs` (`Route::Session` queues a reply into the caller; `busy_starts` counts `parallelStarts`) |
+| Polled wakes' interval | `keeper::poll_every`; polls run in `KeeperDriver` |
+| Calls kept, paging | `keeper::trim_calls`; the latest calls ride every refresh (`CallWindow::Latest`), older pages come from `keeper_calls_page` and stay on the page element (`withHistory`/`addHistory` in `gui/dist/keepers.js`); a started session's call is `StartedSession.call`, from `keeper::working_call` |
+| State word, both frontends | `keeperState` (`gui/dist/keepers.js`) ≡ `keeper::state_label` |
+| Settling a result | desktop `settle_keeper_result` records `keeper_report::settle_key` in the private file |
+| Clearing | `keeper::clear_pending` via `keeper_driver::clear_calls` (desktop `clear_keeper_calls`, TUI `X`/`S`, phone `/clear`); `keeper_driver::settle_waiting`, counted by `keeper::results_waiting` ≡ `keeperResultsWaiting`; the stop offer `keeper::run_in_progress` ≡ `keeperClearPlan` |
+| Pausing and holding | `keeper::Pause` ≡ `keeperPause`; `next_deliverable` (holding), `keeper_driver::raise` and `KeeperDriver::maybe_poll` (paused), `keeper_driver::set_pause` (re-baselines polls on resume) |
+| Usage limits | `keeper_driver::switch_agent` (the working call goes back to pending) |
+| The Keepers workspace's claim | `keeperSessionClaims` in `gui/dist/ws-ownership.js` |
+| **＋ New keeper…** picker | `pickKeeperTemplate` in `gui/dist/app/keepers.js`; groups and search `keeperTemplatePicker`, the assisted start's prompt `assistedKeeperPrompt` (`gui/dist/keepers.js`) |
 | The skills an agent has, for the editor's pickers (`keeper_skills`) | `src/infrastructure/skill_catalog.rs` |
 | Desktop host (driven by `list_sessions`) and commands | `gui/src-tauri/src/keepers.rs`; workflow signals from `list_workflow_items` |
 | TUI host (driven by the session refresh) | `TuiKeeperHost` in `src/infrastructure/app.rs`; `KeeperAction` → effects; views `src/adapters/views/keepers.rs` / `keeper_detail.rs`; rows `application::keeper::keeper_rows` |
@@ -1709,4 +1720,4 @@ failed, every poll that failed and every stash.
 | GitHub comments and notifications, tracker searches | `gh::api_get` / `api_post_comment`, `linear::search_label`, `jira::search_label` |
 | Webhook and item commands (desktop only) | `gui/src-tauri/src/keepers_outside.rs`; routes in `remote.rs` |
 | Phone view | the *Keepers* section of `gui/dist/remote/remote.js` |
-| View model | `gui/dist/keepers.js` (`gui/tests/keepers.test.js`), view in `gui/dist/app/keepers.js` (`gui/tests/keepers_smoke.test.js`) |
+| View model | `gui/dist/keepers.js` (`gui/tests/keepers.test.js`), view in `gui/dist/app/keepers.js` (`gui/tests/keepers_smoke.test.js`); a page (`view:keeper:<id>`) builds only its open tab, so the run and feed painters skip a box that is not there |

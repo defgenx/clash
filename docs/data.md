@@ -56,7 +56,7 @@ clash maintains its own state in `~/.clash/`, and nothing of its own under
 │                                       #   calls.json, state.json (see keepers.md → Files)
 ├── teams/<id>/                        # Team presets: team.json, installed.json (what clash
 │                                       #   wrote where), settings.json (a gated lead's --settings)
-├── remote-token                       # The remote page's pairing token (0600; see remote.md)
+├── remote-devices.json                # Paired devices and their tokens (0600; see remote.md)
 ├── remote-peers.json                  # Paired clash instances and their tokens (0600)
 └── share/                             # Payloads handed to share sessions
 ```
@@ -70,6 +70,46 @@ Everything above lives in `~/.clash`, and clash reads its own files from
 nowhere else. Versions before it used `~/.claude/clash/`; clash no longer
 looks there or moves anything out of it, so data still in that folder must
 be moved to `~/.clash` by hand (with clash closed).
+
+### Scratches
+
+The file on disk *is* the note: clash keeps no metadata for a scratch, and
+`ScratchNote` is a view built from the directory listing. `load_scratch_notes`
+walks the scratch directory and returns the tree as a depth-first pre-order
+list (folders first, then alphabetical); each entry carries `id` (its POSIX
+path relative to the scratch root, the stable identifier), `parent`, `depth`
+and `is_dir`. The `DataRepository` port has the tree operations —
+`create_scratch_note(parent, title)`, `create_scratch_dir(parent, name)`,
+`rename_scratch(id, new_name)`, `move_scratch(id, new_parent)` (refuses to move
+a folder into itself or one of its descendants) and `delete_scratch_note(id)`
+(recursive for folders) — and every name and relative path goes through
+`sanitize_component` / `sanitize_rel_path`, which reject separators and `..`,
+so nothing escapes the root. Which rows show, given the expanded folders, is the
+pure `visible_scratch_indices` (`application::state`), shared by the reducer
+(selection clamping) and both renderers.
+
+The two frontends reach those operations differently:
+
+- **TUI** — through the reducer and effects like every other operation. The
+  tree is drawn by `render_scratch_table`, not the generic table. `m` builds
+  its folder picker with `scratch_move_targets` (the root and every folder,
+  minus the entry, its descendants and its current parent) and the pick
+  dispatches `ScratchAction::Move` → `Effect::MoveScratch`. `y` opens a picker
+  (`UiAction::EnterCopyScratchPathMode`: absolute path, `id`, file name) whose
+  pick emits `Effect::CopyToClipboard`, run by `infrastructure::clipboard::copy`
+  (the platform command plus an OSC 52 escape).
+- **GUI** — calls the Tauri scratch commands directly (`move_scratch` on a drop,
+  `clipboard_write_text` for *Copy path*), with no reducer or effects; the
+  three copy formats are the TUI's.
+
+The scratch operations never read or write a note's content: a note opens
+through the editor picker (`ide::detect_editors`), and the GUI's *Edit here, in
+clash* is the Files panel's editor, which saves through `explorer_write`
+([gui.md → Files](gui.md#files)). The directory is `Config::scratch_dir`
+(default `~/.clash/scratch`, key `paths.scratch_dir`), held on `FsBackend`
+with interior mutability so the GUI's Settings can repoint it live
+(`set_scratch_dir`, persisted through `ConfigHandle::set_json`); changing it
+never moves the workflows directory.
 
 ## Config and data directories
 
