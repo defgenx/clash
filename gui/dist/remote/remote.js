@@ -1650,6 +1650,7 @@
       { passive: true }
     );
     wirePinch(box);
+    wireWheel(box, scroll);
     // The box changes height with the dock, the keyboard and a rotation:
     // the latest line stays the one in view.
     if (window.ResizeObserver) new ResizeObserver(() => keepLatestInView()).observe(box);
@@ -1916,6 +1917,17 @@
       term.ansi = "";
       term.used = 0;
     }
+    const mouse = v.mouse || "";
+    if (term.mouse !== mouse) {
+      term.mouse = mouse;
+      // An app that reads the mouse keeps its own history: the rows above
+      // the screen are not what it shows, and a swipe turns its wheel.
+      if (mouse) {
+        dropHistory();
+        term.histHost.replaceChildren();
+        term.histHost.classList.add("hidden");
+      }
+    }
     if (term.ansi === v.ansi) return;
     term.ansi = v.ansi;
     if (hist) hist.stale = true;
@@ -1934,7 +1946,7 @@
   /// Ask for the scrollback when historyAsk says so: its first page, more
   /// rows near the top, and again as the screen moves on.
   function pumpHistory() {
-    if (!term || !parts || view.kind !== "session" || document.visibilityState !== "visible") return;
+    if (!term || term.mouse || !parts || view.kind !== "session" || document.visibilityState !== "visible") return;
     const m = current();
     if (!m) return;
     const key = `${m.url} ${view.id}`;
@@ -2051,6 +2063,133 @@
     parts.zoomTag.classList.add("on");
     clearTimeout(zoomTagTimer);
     zoomTagTimer = setTimeout(() => parts && parts.zoomTag.classList.remove("on"), 900);
+  }
+
+  /// A screen whose app reads the mouse (Claude Code's full-screen view)
+  /// scrolls itself: a swipe past the edge of what the page scrolls, or a
+  /// wheel, turns the session's wheel at the cell under it, and a flick
+  /// glides on. docs/remote.md → Its history, above the screen.
+  const TURN_ROWS = 2; // rows of finger travel per wheel turn
+  function wireWheel(box, scroll) {
+    let last = null; // the finger: { x, y, at, v, axis }
+    let acc = 0; // travel not yet turned, in px
+    let glide = 0;
+    const cellAt = (x, y) => {
+      const s = term && term.screenHost.querySelector(".xterm-screen");
+      if (!s) return null;
+      const r = s.getBoundingClientRect();
+      const w = r.width / term.cols;
+      const h = r.height / term.rows;
+      if (!(w > 0 && h > 0)) return null;
+      const at = (v, n) => Math.max(0, Math.min(n - 1, Math.floor(v)));
+      return { col: at((x - r.left) / w, term.cols), row: at((y - r.top) / h, term.rows), h };
+    };
+    const atEdge = (older) => (older ? scroll.scrollTop <= 0 : scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 4);
+    // The content moved `dy` px (> 0 brings older rows): true when it went
+    // to the session's wheel.
+    const move = (dy, x, y) => {
+      if (!term || !term.mouse || !dy || !atEdge(dy > 0)) {
+        acc = 0;
+        return false;
+      }
+      const c = cellAt(x, y);
+      if (!c) return false;
+      acc += dy;
+      const step = c.h * TURN_ROWS;
+      const n = Math.trunc(acc / step);
+      if (n) {
+        acc -= n * step;
+        turnWheel(-n, c.col, c.row);
+      }
+      return true;
+    };
+    box.addEventListener(
+      "touchstart",
+      (e) => {
+        cancelAnimationFrame(glide);
+        acc = 0;
+        if (e.touches.length !== 1) {
+          last = null;
+          return;
+        }
+        const t = e.touches[0];
+        last = { x: t.clientX, y: t.clientY, at: performance.now(), v: 0, axis: "" };
+      },
+      { passive: true }
+    );
+    box.addEventListener(
+      "touchmove",
+      (e) => {
+        if (!last || e.touches.length !== 1) return;
+        const t = e.touches[0];
+        const dx = t.clientX - last.x;
+        const dy = t.clientY - last.y;
+        // A sideways pan of a zoomed screen is the page's.
+        if (!last.axis) {
+          if (Math.abs(dx) + Math.abs(dy) < 6) return;
+          last.axis = Math.abs(dy) >= Math.abs(dx) ? "y" : "x";
+        }
+        const now = performance.now();
+        if (last.axis === "y") {
+          move(dy, t.clientX, t.clientY);
+          // px/ms, capped: a flick glides, never flings the whole history.
+          last.v = Math.max(-3, Math.min(3, dy / Math.max(1, now - last.at)));
+        }
+        Object.assign(last, { x: t.clientX, y: t.clientY, at: now });
+      },
+      { passive: true }
+    );
+    box.addEventListener(
+      "touchend",
+      () => {
+        const f = last;
+        last = null;
+        if (!f || f.axis !== "y" || !term || !term.mouse || performance.now() - f.at > 80) return;
+        let v = f.v;
+        let at = performance.now();
+        const step = (now) => {
+          const dt = now - at;
+          at = now;
+          v *= Math.pow(0.995, dt);
+          if (Math.abs(v) < 0.05 || !move(v * dt, f.x, f.y)) return;
+          glide = requestAnimationFrame(step);
+        };
+        glide = requestAnimationFrame(step);
+      },
+      { passive: true }
+    );
+    box.addEventListener(
+      "wheel",
+      (e) => {
+        if (!term || !term.mouse) return;
+        const c = cellAt(e.clientX, e.clientY);
+        const px = e.deltaMode === 1 ? e.deltaY * (c ? c.h : 16) : e.deltaMode === 2 ? e.deltaY * scroll.clientHeight : e.deltaY;
+        if (move(-px, e.clientX, e.clientY)) e.preventDefault();
+      },
+      { passive: false }
+    );
+  }
+
+  // Wheel turns on their way, one request at a time: { id, turns, col, row, busy }.
+  let wheel = null;
+  function turnWheel(turns, col, row) {
+    const m = current();
+    if (!m || view.kind !== "session") return;
+    if (!wheel || wheel.id !== view.id) wheel = { id: view.id, turns: 0, col, row, busy: false };
+    Object.assign(wheel, { turns: wheel.turns + turns, col, row });
+    if (!wheel.busy) sendWheel(m, wheel);
+  }
+  async function sendWheel(m, w) {
+    w.busy = true;
+    while (w.turns && wheel === w) {
+      const turns = Math.max(-30, Math.min(30, w.turns));
+      w.turns -= turns;
+      const r = await call(m, sessionPath("scroll", w.id), { turns, col: w.col, row: w.row });
+      // Refused (an older clash, the screen gave up the mouse): what was
+      // still to send is dropped, not piled up.
+      if (!r.ok) w.turns = 0;
+    }
+    w.busy = false;
   }
 
   /// Two fingers zoom the terminal, keeping what is under them in place; the

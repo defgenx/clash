@@ -478,6 +478,7 @@ impl PtySession {
                     rows,
                     cursor: screen.cursor_position(),
                     cursor_hidden: screen.hide_cursor(),
+                    mouse: mouse_encoding(screen).into(),
                 }
             }
             Err(_) => Default::default(),
@@ -1038,8 +1039,35 @@ fn default_lc_ctype(
     }
 }
 
+/// `ScreenView::mouse`: the encoding the app on `screen` wants mouse
+/// reports in, empty when it reads no mouse.
+fn mouse_encoding(screen: &vt100::Screen) -> &'static str {
+    if screen.mouse_protocol_mode() == vt100::MouseProtocolMode::None {
+        return "";
+    }
+    match screen.mouse_protocol_encoding() {
+        vt100::MouseProtocolEncoding::Sgr => "sgr",
+        vt100::MouseProtocolEncoding::Utf8 => "utf8",
+        vt100::MouseProtocolEncoding::Default => "x10",
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    /// A screen says how its app reads the mouse, so a device scrolls it
+    /// with the wheel: Claude Code's full-screen renderer asks for SGR.
+    #[test]
+    fn a_screen_names_the_mouse_encoding_its_app_asked_for() {
+        let mut p = vt100::Parser::new(10, 40, 0);
+        assert_eq!(super::mouse_encoding(p.screen()), "");
+        p.process(b"\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1006h");
+        assert_eq!(super::mouse_encoding(p.screen()), "sgr");
+        p.process(b"\x1b[?1006l");
+        assert_eq!(super::mouse_encoding(p.screen()), "x10");
+        p.process(b"\x1b[?1000l\x1b[?1002l");
+        assert_eq!(super::mouse_encoding(p.screen()), "");
+    }
+
     /// A CLI spawn gets the daemon's scrub: one launch's ids never leak into
     /// the next.
     #[test]

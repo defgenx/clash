@@ -750,6 +750,44 @@ pub fn key_bytes(name: &str) -> Option<&'static [u8]> {
     })
 }
 
+/// The most wheel turns one `/scroll` call sends.
+pub const MAX_WHEEL_TURNS: i32 = 30;
+
+/// Mouse-wheel reports for an app that reads the mouse, in its encoding
+/// (`ScreenView::mouse`: `sgr`, `utf8` or `x10`): `turns` < 0 scrolls up, at
+/// the 0-based cell `(col, row)`. `None` when the screen reads no mouse.
+/// Built here, never taken from a device as bytes, like `key_bytes`.
+pub fn wheel_bytes(mouse: &str, turns: i32, col: u16, row: u16) -> Option<Vec<u8>> {
+    if turns == 0 {
+        return None;
+    }
+    let button: u32 = if turns < 0 { 64 } else { 65 };
+    let (x, y) = (u32::from(col) + 1, u32::from(row) + 1);
+    let one: Vec<u8> = match mouse {
+        "sgr" => format!("\x1b[<{button};{x};{y}M").into_bytes(),
+        "utf8" => {
+            let mut b = b"\x1b[M".to_vec();
+            for v in [button + 32, x + 32, y + 32] {
+                let c = char::from_u32(v.min(2047))?;
+                b.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+            }
+            b
+        }
+        // One byte a value: past column or row 223 there is no way to say it.
+        "x10" => vec![
+            0x1b,
+            b'[',
+            b'M',
+            (button + 32) as u8,
+            (x.min(223) + 32) as u8,
+            (y.min(223) + 32) as u8,
+        ],
+        _ => return None,
+    };
+    let n = turns.unsigned_abs().min(MAX_WHEEL_TURNS.unsigned_abs()) as usize;
+    Some(one.repeat(n))
+}
+
 /// The most a device may type in one call (`/input`): a paste, not a file.
 pub const MAX_INPUT_BYTES: usize = 16 * 1024;
 
@@ -1743,6 +1781,33 @@ mod device_tests {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn wheel_turns_are_reported_in_the_screens_own_encoding() {
+        assert_eq!(
+            wheel_bytes("sgr", -2, 9, 4).unwrap(),
+            b"\x1b[<64;10;5M\x1b[<64;10;5M".to_vec()
+        );
+        assert_eq!(
+            wheel_bytes("sgr", 1, 0, 0).unwrap(),
+            b"\x1b[<65;1;1M".to_vec()
+        );
+        assert_eq!(
+            wheel_bytes("x10", 1, 0, 0).unwrap(),
+            vec![0x1b, b'[', b'M', 97, 33, 33]
+        );
+        assert_eq!(
+            wheel_bytes("utf8", -1, 300, 0).unwrap(),
+            "\x1b[M`\u{14d}!".as_bytes().to_vec()
+        );
+        // No mouse, no turn, or a flood: nothing past the cap.
+        assert_eq!(wheel_bytes("", 3, 0, 0), None);
+        assert_eq!(wheel_bytes("sgr", 0, 0, 0), None);
+        assert_eq!(
+            wheel_bytes("sgr", 1000, 0, 0).unwrap().len(),
+            b"\x1b[<65;1;1M".len() * MAX_WHEEL_TURNS as usize
+        );
+    }
+
     #[test]
     fn a_peer_call_maps_to_the_phone_pages_routes_only() {
         use super::{peer_route, PeerCall};

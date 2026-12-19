@@ -156,6 +156,11 @@ pub struct ScreenView {
     pub cursor: (u16, u16),
     #[serde(default)]
     pub cursor_hidden: bool,
+    /// How the app on screen wants mouse reports (`sgr`, `utf8`, `x10`),
+    /// empty when it reads no mouse. Such an app scrolls itself: a device
+    /// sends it the wheel (`application::remote::wheel_bytes`).
+    #[serde(default)]
+    pub mouse: String,
 }
 
 /// Scrollback above the screen: `ansi` is base64 of bytes that draw its

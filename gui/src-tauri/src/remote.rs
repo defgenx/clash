@@ -1578,6 +1578,10 @@ fn router(source: Source) -> Router {
             post(api_queued_cancel).options(preflight),
         )
         .route("/api/sessions/{id}/keys", post(api_keys).options(preflight))
+        .route(
+            "/api/sessions/{id}/scroll",
+            post(api_scroll).options(preflight),
+        )
         .route("/api/sessions/{id}/fit", post(api_fit).options(preflight))
         .route(
             "/api/sessions/{id}/input",
@@ -2359,6 +2363,51 @@ async fn api_keys(
         return cors((StatusCode::BAD_REQUEST, "unknown key").into_response());
     };
     match (src.keys)(id, bytes).await {
+        Ok(()) => cors(StatusCode::NO_CONTENT.into_response()),
+        Err(e) => failed(e),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct ScrollBody {
+    /// Wheel turns: below 0 scrolls up.
+    turns: i32,
+    /// The 0-based cell under the finger.
+    #[serde(default)]
+    col: u16,
+    #[serde(default)]
+    row: u16,
+}
+
+/// Turn the mouse wheel over a screen whose app reads the mouse: such an app
+/// (Claude Code's full-screen view) keeps its own history and scrolls it, so
+/// nothing ever scrolls off for `/history` to show. Reports are built by
+/// `core::wheel_bytes`, never taken as bytes. Gated like the keys.
+async fn api_scroll(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<ScrollBody>,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
+        return r;
+    }
+    let view = match (src.watch)(id.clone(), (None, 0)).await {
+        Ok((_, view, _)) => view,
+        Err(e) => return failed(e),
+    };
+    let col = body.col.min(view.cols.saturating_sub(1));
+    let row = body.row.min(view.rows.saturating_sub(1));
+    let Some(bytes) = core::wheel_bytes(&view.mouse, body.turns, col, row) else {
+        return cors(
+            (
+                StatusCode::CONFLICT,
+                "no-mouse: the screen does not read the wheel",
+            )
+                .into_response(),
+        );
+    };
+    match (src.input)(id, bytes).await {
         Ok(()) => cors(StatusCode::NO_CONTENT.into_response()),
         Err(e) => failed(e),
     }
@@ -4109,6 +4158,9 @@ pub(crate) mod tests {
         assert!(http_get("https://h", "/api/status", &token).await.is_err());
     }
 
+    /// What the test actions typed into a session, newest last.
+    static TYPED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
     /// Actions that record what they were asked, for a session called "s1".
     fn test_actions(on: bool) -> Source {
         use std::sync::{Arc, Mutex};
@@ -4148,6 +4200,7 @@ pub(crate) mod tests {
                         ansi: "G1tI".into(),
                         cols: 80,
                         rows: 24,
+                        mouse: "sgr".into(),
                         ..Default::default()
                     };
                     let hash = core::screen_hash(&view.ansi, view.cursor, view.cursor_hidden);
@@ -4251,6 +4304,10 @@ pub(crate) mod tests {
                 })
             }),
             input: Arc::new(|id, bytes| {
+                TYPED
+                    .lock()
+                    .unwrap()
+                    .push(format!("{id} {}", String::from_utf8_lossy(&bytes)));
                 LOG.lock()
                     .unwrap()
                     .push(format!("input {id} {}", String::from_utf8_lossy(&bytes)));
@@ -5252,6 +5309,34 @@ pub(crate) mod tests {
             .0,
             204
         );
+        // The wheel, for a screen that scrolls itself: reports built here,
+        // the cell kept on the screen.
+        let scroll = |body: &'static str| {
+            let (on, token) = (on.clone(), token.clone());
+            async move {
+                raw(&on, "POST", "/api/sessions/s1/scroll", &token, body)
+                    .await
+                    .0
+            }
+        };
+        assert_eq!(scroll(r#"{"turns":-2,"col":500,"row":3}"#).await, 204);
+        assert!(TYPED
+            .lock()
+            .unwrap()
+            .contains(&"s1 \u{1b}[<64;80;4M\u{1b}[<64;80;4M".to_string()));
+        assert_eq!(scroll(r#"{"turns":0}"#).await, 409);
+        assert_eq!(
+            raw(
+                &on,
+                "POST",
+                "/api/sessions/zz/scroll",
+                &token,
+                r#"{"turns":1}"#
+            )
+            .await
+            .0,
+            404
+        );
         let (code, body) = raw(
             &on,
             "POST",
@@ -5487,6 +5572,7 @@ pub(crate) mod tests {
             "async fn api_screen(",
             "async fn api_history(",
             "async fn api_keys(",
+            "async fn api_scroll(",
             "async fn api_fit(",
             "async fn api_followup(",
             "async fn api_stash(",
