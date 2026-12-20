@@ -328,12 +328,18 @@ With actions on, the phone runs sessions as the desktop does:
   desktop asks first — a turn in flight on a reload, a lead whose teammates
   would stop — the button takes a second tap and says why.
 - **✕ Remove** stops it and removes it from the list (a second tap).
-- **＋ New** (the top bar's ＋, or the rail's last entry) starts one: a folder (the folders your sessions
-  use are offered first, or type any folder on that machine), a name, and
-  the agent (Claude Code, OMP or Hermes).
+- **＋ New** (the top bar's ＋, or the rail's last entry) starts one: a folder (the configured default directory,
+  `sessions.default_cwd`, selected first when set, as on the desktop; then the
+  folders your sessions use, or type any folder on that machine), the desktop
+  **workspace** it is filed in (shown when there are several), a name, and
+  the agent (Claude Code, OMP or Hermes). The workspace follows the folder:
+  choosing one picks the workspace that holds most of the sessions already
+  there (`folderWorkspace`), and a folder no session uses keeps the one
+  picked in the session list. A tap on another workspace overrides it.
 - **＋ New → A team**, when [teams](teams.md) are on over there
   (`teams.enabled`): pick a preset, see its roles, choose one of its first
-  prompts (or edit the text), a folder (the preset's project first), and
+  prompts (or edit the text), a folder (the preset's project first, else
+  `sessions.default_cwd`), and
   read what it costs — *3 teammates and the lead: each is a full Claude Code
   session, so this costs about 4× one session* — before **▶ Start the team**.
   It runs the desktop's own *Start a team* and opens the lead. Presets are
@@ -1078,7 +1084,7 @@ clash too ([Cloudflare Tunnel](#cloudflare-tunnel)).
 | `GET /api/appearance` | token | the look the desktop last pushed: `{ theme, light, vars, terminal }` (`{}` before the first) |
 | `GET /api/status` | token | `{ app: "clash", hostname, version, pid, startedAt, now, sessionsRunning, needsYou }`, plus `closed: true` when the helper answers for a closed clash |
 | `POST /api/launch` | token + actions | helper only (*When clash is closed*): 202 once clash is being started (at most once per 30 s); 502 with the reason when it could not be |
-| `GET /api/state` | token | `{ status, sessions, workflows, workspaces, read, insights, suggestions, usageDays, allow, hash }`: the lists the GUI last built, the keys of the Inbox rows the desktop hides as read (`read`), the new Insights suggestions as the desktop last pushed them (`insights`: `null`, or `{ runId, finishedAt, items }`, each item `{ identity, kind, kindLabel, title, why, saves, act, remote }`), every open one as its page groups them (`suggestions`: `null`, or `{ runId, finishedAt, summary, groups: [{ id, label, hint, cards }] }`, each card insights.js `insightCard` plus `remote`; each list dropped past 128 KB), the period the Usage view opens on (`usageDays`, `insights.days`), its workspaces' names and owned session ids (`{ list, active }`, nothing else of gui-state.json), what this device may do (`allow: { actions, control, teams }`) and the state's fingerprint. With `?after=<hash>&wait=<s>` the answer is held until the state differs from that one, up to `wait` seconds (10 by default, 15 at most); past 16 held watches, 429 |
+| `GET /api/state` | token | `{ status, sessions, workflows, workspaces, read, insights, suggestions, usageDays, allow, hash }`: the lists the GUI last built, the keys of the Inbox rows the desktop hides as read (`read`), the new Insights suggestions as the desktop last pushed them (`insights`: `null`, or `{ runId, finishedAt, items }`, each item `{ identity, kind, kindLabel, title, why, saves, act, remote }`), every open one as its page groups them (`suggestions`: `null`, or `{ runId, finishedAt, summary, groups: [{ id, label, hint, cards }] }`, each card insights.js `insightCard` plus `remote`; each list dropped past 128 KB), the period the Usage view opens on (`usageDays`, `insights.days`), the folder a new session starts in (`defaultCwd`, `sessions.default_cwd`; empty when unset), its workspaces' names and owned session ids (`{ list, active }`, nothing else of gui-state.json), what this device may do (`allow: { actions, control, teams }`) and the state's fingerprint. With `?after=<hash>&wait=<s>` the answer is held until the state differs from that one, up to `wait` seconds (10 by default, 15 at most); past 16 held watches, 429 |
 | `GET /api/sessions/{id}/history` | token + actions | `{ ansi, rows, total, cols }`: the newest `?rows=` rows (500 by default) of scrollback above the screen; `ansi` = base64 of bytes that draw them on a blank terminal `cols` wide and `rows` tall, `total` = rows there are (at most 10,000). Older rows come by asking for more, never as a page of their own |
 | `GET /api/sessions/{id}/screen` | token + actions | `{ lines, prompt, view, hash }`: the visible rows; `{ question, choices: [{ key, label }] }` when a numbered prompt is on screen (else `null`); `view`, the screen with its colours (`{ ansi, cols, rows, cursor, cursor_hidden, mouse }`, `ansi` = base64 of bytes that redraw it, `mouse` = how the app on screen reads the mouse, `sgr`, `utf8` or `x10`, empty when it does not); and `hash`, its fingerprint. With `?after=<hash>&wait=<s>` the answer is held until the screen differs from that one, up to `wait` seconds (10 by default, 15 at most); past 16 held watches, 429 |
 | `POST /api/sessions` | token + actions | `{ "cwd": "/path", "name": "…", "agent": "claude", "workspace": "main" }` → `{ id }`: a new session there, filed in the desktop workspace of that name (the active one when none matches; the page sends the one picked in its session list); not a folder, or a name or a workspace past 200 characters, is 400 |

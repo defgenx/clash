@@ -251,6 +251,8 @@
       insights: remoteInsights(r.body.insights),
       suggestions: remoteSuggestions(r.body.suggestions),
       usageDays: Number.isInteger(r.body.usageDays) && r.body.usageDays > 0 ? r.body.usageDays : 14,
+      // `sessions.default_cwd`: the folder a new session starts in.
+      defaultCwd: typeof r.body.defaultCwd === "string" ? r.body.defaultCwd.trim() : "",
       allow: r.body.allow || { actions: false, control: false },
       hash: typeof r.body.hash === "string" && /^[0-9a-f]{1,32}$/.test(r.body.hash) ? r.body.hash : "",
       at: Date.now(),
@@ -2645,8 +2647,9 @@
   }
 
   /// A folder of that machine: one its sessions use, or a typed path.
-  /// `first`: a folder to offer before the known ones (a preset's project).
-  function folderPicker(first) {
+  /// `first`: a folder to offer before the known ones (a preset's project);
+  /// `changed` runs whenever the folder does.
+  function folderPicker(first, changed = () => {}) {
     const folders = knownFolders();
     if (first && !folders.includes(first)) folders.unshift(first);
     const pick = el("select");
@@ -2671,7 +2674,9 @@
       path.value = pick.value;
       path.classList.toggle("hidden", !!pick.value);
       if (!pick.value) path.focus();
+      changed();
     };
+    path.oninput = () => changed();
     return { nodes: [pick, path], value: () => (path.value || pick.value || "").trim() };
   }
 
@@ -2729,7 +2734,29 @@
 
   function newSessionForm() {
     const form = el("form", "r-form");
-    const folder = folderPicker("");
+    // The desktop workspace it is filed in: the one the folder's sessions
+    // are in, re-chosen whenever the folder changes, else the list's pick.
+    const wss = (data.workspaces && Array.isArray(data.workspaces.list) && data.workspaces.list) || [];
+    const listed = wsPick == null || wsPick < 0 ? Number(data.workspaces && data.workspaces.active) || 0 : wsPick;
+    let wsAt = listed;
+    const wsRow = el("div", "r-wss");
+    const wsChips = wss.map((w, i) => {
+      const c = button(String((w && w.name) || "").trim() || `Workspace ${i + 1}`, "r-chip", () => {
+        buzz(4);
+        showWs(i);
+      });
+      return c;
+    });
+    wsRow.append(...wsChips);
+    const showWs = (i) => {
+      wsAt = i;
+      wsChips.forEach((c, j) => c.classList.toggle("on", j === i));
+    };
+    const folder = folderPicker(data.defaultCwd, () => {
+      const at = folderWorkspace(data && data.workspaces, data && data.sessions, folder.value());
+      if (at != null) showWs(at);
+    });
+    showWs(folderWorkspace(data.workspaces, data.sessions, folder.value()) ?? listed);
     const name = el("input");
     name.type = "text";
     name.placeholder = "Name (optional)";
@@ -2754,14 +2781,15 @@
     const err = el("p", "r-error hidden");
     const start = button("▶ Start session", "r-btn primary wide r-form-go", null);
     start.type = "submit";
-    form.append(el("label", null, "FOLDER"), ...folder.nodes, el("label", null, "NAME"), name, el("label", null, "AGENT"), agents, el("label", null, "FIRST MESSAGE"), first, err, start);
+    const wsField = wss.length > 1 ? [el("label", null, "WORKSPACE"), wsRow] : [];
+    form.append(el("label", null, "FOLDER"), ...folder.nodes, ...wsField, el("label", null, "NAME"), name, el("label", null, "AGENT"), agents, el("label", null, "FIRST MESSAGE"), first, err, start);
     form.onsubmit = (e) => {
       e.preventDefault();
       const m = current();
       const cwd = folder.value();
       if (!cwd || !m) return;
       submitOnce(start, "Starting…", err, async () => {
-        const workspace = data && data.url === selected ? pickedWorkspace(data.workspaces, wsPick) : null;
+        const workspace = data && data.url === selected ? pickedWorkspace(data.workspaces, wsAt) : null;
         const r = await call(m, "/api/sessions", { cwd, name: name.value.trim(), agent, workspace }, 20000);
         if (!r.ok) return r.status === 400 ? "That folder can't be used — is it a folder on that machine?" : actionError(r.status);
         // Queued behind the session's start: the prompt queue delivers it once it is ready.
@@ -2853,7 +2881,7 @@
       );
       prompts.classList.toggle("hidden", !preset.prompts.length);
       usePrompt(preset.prompts[0] || null);
-      folder = folderPicker(preset.project);
+      folder = folderPicker(preset.project || data.defaultCwd);
       folderBox.replaceChildren(...folder.nodes);
       costText.textContent = teamCostLine(preset.roles.length);
     };

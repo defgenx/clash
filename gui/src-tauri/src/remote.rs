@@ -1230,6 +1230,8 @@ fn gui_source(app: AppHandle) -> Source {
                 "suggestions": SUGGESTIONS.lock().unwrap().clone(),
                 // The period the Usage view opens on, as the desktop's.
                 "usageDays": state.config.get().insights.days,
+                // The folder a new session starts in, as the desktop's form.
+                "defaultCwd": state.config.get().sessions.default_cwd,
                 // What this device may do, so the page offers only that.
                 "allow": {
                     "actions": remote.actions,

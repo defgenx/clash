@@ -758,6 +758,23 @@
     return name ? name.slice(0, 200) : null;
   }
 
+  /// The workspace a new session in `cwd` goes to: the one that owns most of
+  /// the sessions already there (its index in `workspaces.list`), else null.
+  function folderWorkspace(workspaces, sessions, cwd) {
+    const list = (workspaces && Array.isArray(workspaces.list) && workspaces.list) || [];
+    const trim = (d) => String(d || "").trim().replace(/\/+$/, "");
+    const dir = trim(cwd);
+    if (!dir || list.length < 2) return null;
+    const here = new Set((sessions || []).filter((s) => trim(s.cwd || s.project_path) === dir).map((s) => s.id));
+    let best = null;
+    let most = 0;
+    list.forEach((w, i) => {
+      const n = (w.sessions || []).filter((id) => here.has(id)).length;
+      if (n > most) [best, most] = [i, n];
+    });
+    return best;
+  }
+
   /// What the agent can do, as this device may use it: writing into a turn
   /// in progress is free typing, so without it a message only ever queues.
   function deviceCaps(caps, control) {
@@ -774,6 +791,7 @@
     convRequest,
     deviceCaps,
     pickedWorkspace,
+    folderWorkspace,
     teamCards,
     teamCostLine,
     teamStartBody,

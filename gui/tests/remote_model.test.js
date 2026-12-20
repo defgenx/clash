@@ -532,6 +532,17 @@ test("without free typing a device never writes into a turn in progress", () => 
   assert.equal(m.pickedWorkspace(wss, 0), "main");
   assert.equal(m.pickedWorkspace(wss, -1), null, "All");
   assert.equal(m.pickedWorkspace(null, null), null);
+  // A folder's sessions say which workspace a new one there belongs to.
+  const owned = { active: 0, list: [{ name: "main", sessions: ["a"] }, { name: "games", sessions: ["b", "c"] }] };
+  const rows = [
+    { id: "a", cwd: "/w/api" },
+    { id: "b", cwd: "/w/rpg" },
+    { id: "c", project_path: "/w/rpg/" },
+  ];
+  assert.equal(m.folderWorkspace(owned, rows, "/w/rpg"), 1);
+  assert.equal(m.folderWorkspace(owned, rows, " /w/api/ "), 0);
+  assert.equal(m.folderWorkspace(owned, rows, "/w/new"), null, "a folder no session uses keeps the pick");
+  assert.equal(m.folderWorkspace({ list: [owned.list[1]] }, rows, "/w/rpg"), null, "one workspace: nothing to choose");
   assert.deepEqual(m.deviceCaps(caps, false), { ...caps, interject: false, interjectVia: null });
   assert.equal(m.deviceCaps(null, false), null);
 });
