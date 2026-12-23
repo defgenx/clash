@@ -51,6 +51,27 @@ let nsModel = "";
 let nsModelPick = null;
 let nsModelsSeq = 0;
 
+/// Offer the modes the picked agent can start in, *Default* chosen; the row
+/// is away for an agent that has none.
+function syncModePicker() {
+  const modes = agentStartModes(selectedAgent());
+  $("ns-mode-row").classList.toggle("hidden", !modes.length);
+  $("ns-mode").replaceChildren(
+    ...modes.map((m) => {
+      const opt = keeperEl("label", "ns-agent-opt");
+      opt.title = m.detail;
+      const input = Object.assign(document.createElement("input"), { type: "radio", name: "ns-mode", value: m.name, checked: !m.name });
+      opt.append(input, ` ${m.label}`);
+      return opt;
+    })
+  );
+}
+
+function selectedStartMode() {
+  const el = document.querySelector('input[name="ns-mode"]:checked');
+  return el ? el.value : "";
+}
+
 /// Offer the picked agent's own models (`agent_models`), *Default* chosen.
 async function syncModelPicker() {
   if (!nsModelPick) {
@@ -58,6 +79,7 @@ async function syncModelPicker() {
     $("ns-model-row").appendChild(nsModelPick);
     document.querySelector("#new-session-modal .ns-agent:not(.ns-face)").addEventListener("change", syncModelPicker);
   }
+  syncModePicker();
   const seq = ++nsModelsSeq;
   nsModel = "";
   nsModelPick.setValue("");
@@ -202,6 +224,7 @@ async function createSession() {
         rows: 40,
         agent: selectedAgent(),
         model: nsModel,
+        mode: selectedStartMode(),
       });
     } else {
       sid = await invoke("create_new_session", {
@@ -211,6 +234,7 @@ async function createSession() {
         rows: 40,
         agent: selectedAgent(),
         model: nsModel,
+        mode: selectedStartMode(),
       });
     }
     const first = $("ns-first").value.trim();

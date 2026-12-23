@@ -14,7 +14,29 @@
       "disallowed": true
     },
     "keepsTranscript": true,
-    "enable": null
+    "enable": null,
+    "startModes": [
+      {
+        "name": "manual mode",
+        "label": "Manual",
+        "detail": "Asks before it edits or runs a command"
+      },
+      {
+        "name": "accept edits",
+        "label": "Accept edits",
+        "detail": "Edits files without asking"
+      },
+      {
+        "name": "plan mode",
+        "label": "Plan",
+        "detail": "Plans before it changes anything"
+      },
+      {
+        "name": "auto mode",
+        "label": "Auto",
+        "detail": "Acts alone; risky actions are checked first"
+      }
+    ]
   },
   {
     "id": "omp",
@@ -31,7 +53,8 @@
       "disallowed": false
     },
     "keepsTranscript": true,
-    "enable": null
+    "enable": null,
+    "startModes": []
   },
   {
     "id": "hermes",
@@ -48,6 +71,13 @@
       "disallowed": false
     },
     "keepsTranscript": false,
-    "enable": "hermes plugins enable clash-status"
+    "enable": "hermes plugins enable clash-status",
+    "startModes": [
+      {
+        "name": "YOLO",
+        "label": "YOLO",
+        "detail": "Every command approved without asking"
+      }
+    ]
   }
 ]

@@ -341,6 +341,28 @@
       },
       "keepsTranscript": true,
       "enable": null,
+      "startModes": [
+        {
+          "name": "manual mode",
+          "label": "Manual",
+          "detail": "Asks before it edits or runs a command"
+        },
+        {
+          "name": "accept edits",
+          "label": "Accept edits",
+          "detail": "Edits files without asking"
+        },
+        {
+          "name": "plan mode",
+          "label": "Plan",
+          "detail": "Plans before it changes anything"
+        },
+        {
+          "name": "auto mode",
+          "label": "Auto",
+          "detail": "Acts alone; risky actions are checked first"
+        }
+      ],
       "installed": true,
       "bin": "claude",
       "binKey": "general.claude_bin",
@@ -366,6 +388,7 @@
       },
       "keepsTranscript": true,
       "enable": null,
+      "startModes": [],
       "installed": true,
       "bin": "omp",
       "binKey": "general.omp_bin",
@@ -391,6 +414,13 @@
       },
       "keepsTranscript": false,
       "enable": "hermes plugins enable clash-status",
+      "startModes": [
+        {
+          "name": "YOLO",
+          "label": "YOLO",
+          "detail": "Every command approved without asking"
+        }
+      ],
       "installed": true,
       "bin": "hermes",
       "binKey": "general.hermes_bin",

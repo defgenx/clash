@@ -15,7 +15,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
-use crate::application::agent_console::AgentConsole;
+use crate::application::agent_console::{AgentConsole, ModeChoice};
 use crate::application::autonomy::{self, Autonomy, Mapping};
 use crate::domain::entities::AgentKind;
 
@@ -103,6 +103,14 @@ pub struct Descriptor {
     pub keeps_transcript: bool,
     /// The command that enables its status plugin, where it has one.
     pub enable: Option<&'static str>,
+    /// The modes a new session can start in (`Agents::with_mode`).
+    pub start_modes: Vec<ModeChoice>,
+}
+
+/// The modes of `h` its command line can start a session in.
+pub fn start_modes(h: &dyn Harness) -> impl Iterator<Item = &'static ModeChoice> {
+    let modes = h.console().mode().map_or(&[][..], |m| m.modes);
+    modes.iter().filter(|m| m.start.is_some())
 }
 
 /// Every harness, in clash's order.
@@ -121,6 +129,7 @@ pub fn descriptors() -> Vec<Descriptor> {
             enforces: h.enforces(),
             keeps_transcript: h.keeps_transcript(),
             enable: h.status_report().and_then(|r| r.enable),
+            start_modes: start_modes(h).copied().collect(),
         })
         .collect()
 }

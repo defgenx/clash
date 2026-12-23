@@ -55,6 +55,12 @@ const SCENES = {
     await openSkills();
     newSkillFlow();
   },
+  // The New session dialog as it opens, on a picked start mode.
+  "new-session-form": async () => {
+    showNewSessionModal();
+    await new Promise((r) => setTimeout(r, 300));
+    document.querySelector('#ns-mode input[value="plan mode"]').click();
+  },
   // The New session dialog, its model list open.
   "new-session": async () => {
     showNewSessionModal();

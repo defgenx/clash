@@ -42,6 +42,15 @@ test("each agent's console facts come from its descriptor", () => {
   assert.match(A.agentToolsNote("hermes"), /cannot enforce either/);
 });
 
+test("the modes a session can start in are the backend's, the agent's default first", () => {
+  assert.deepEqual(A.agentStartModes("claude").map((m) => m.label), ["Default", "Manual", "Accept edits", "Plan", "Auto"]);
+  assert.deepEqual(A.agentStartModes("hermes").map((m) => m.name), ["", "YOLO"]);
+  assert.deepEqual(A.agentStartModes("omp"), [], "no flag sets one");
+  A.setAgents([{ id: "x", startModes: "nope" }]);
+  assert.deepEqual(A.agentStartModes("x"), []);
+  A.setAgents(AGENTS);
+});
+
 test("availability, its reason and the setting keys are the backend's", () => {
   A.setAgents(AGENTS.map((a) => ({ ...a, installed: a.id !== "omp", bin: `/bin/${a.id}`, binKey: `general.${a.id}_bin`, leadKey: `workflows.${a.id}_lead`, subagentKey: "" })));
   assert.equal(A.agentInstalled("omp"), false);

@@ -361,6 +361,10 @@ elsewhere is described in [sessions.md](sessions.md).
   - pick the **model** it starts on, from the agent's own list (`agent_models`,
     [Choosing a model](#choosing-a-model)); *Default* leaves it to the agent. It
     sets the first launch only (`Agents::with_model`), so a later `/model` holds;
+  - pick the **mode** it starts in: *Manual*, *Accept edits*, *Plan* or *Auto*
+    for Claude Code, *YOLO* for Hermes; *Default* leaves it to the agent's own
+    settings. The row is away for OMP, which no flag starts in plan mode. Also
+    the first launch only (`Agents::with_mode`, `ModeChoice.start`);
   - pick what the tab opens as, the terminal or the conversation
     (*Terminal or conversation*, below);
   - optionally write its **first message**, sent once the session is ready

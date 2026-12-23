@@ -17,6 +17,8 @@
     for (const k of ["fullName", "mark", "hue", "newline", "bin", "enable"]) out[k] = str(a[k], k === "bin" || k === "enable" ? 400 : 40);
     out.mark = out.mark.slice(0, 2);
     out.newline = out.newline.slice(0, 4);
+    const modes = Array.isArray(a.startModes) ? a.startModes.slice(0, 12) : [];
+    out.startModes = modes.map((m) => ({ name: str(m && m.name, 40), label: str(m && m.label, 40), detail: str(m && m.detail, 120) })).filter((m) => m.name && m.label);
     return out;
   }
 
@@ -55,6 +57,14 @@
   function agentInstalled(id) {
     const a = agentInfo(id);
     return !a || a.installed !== false;
+  }
+
+  /// The modes a new session of `id` can start in, its own default first;
+  /// empty when its command line sets none.
+  function agentStartModes(id) {
+    const a = agentOf(id);
+    const modes = (a && a.startModes) || [];
+    return modes.length ? [{ name: "", label: "Default", detail: "The mode its own settings say" }, ...modes] : [];
   }
 
   /// What Shift+Enter writes in its terminal: a line break, not a send.
@@ -108,6 +118,7 @@
     agentBadge,
     showsAgent,
     agentInstalled,
+    agentStartModes,
     agentNewline,
     agentKeepsTranscript,
     agentToolsNote,

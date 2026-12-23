@@ -63,6 +63,9 @@ pub struct ModeChoice {
     pub name: &'static str,
     pub label: &'static str,
     pub detail: &'static str,
+    /// The flags that start a session in it; `None` when the CLI has none.
+    #[serde(skip)]
+    pub start: Option<&'static [&'static str]>,
 }
 
 /// Whether the mode key is pressed once more on the way to `want`: `seen` are

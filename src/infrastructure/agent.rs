@@ -251,6 +251,26 @@ impl Agents {
         Ok(launch)
     }
 
+    /// `launch` started in `mode`, a name of its console's `modes` (empty = the
+    /// agent's own default). The first launch only, like [`Self::with_model`].
+    pub fn with_mode(
+        &self,
+        agent: AgentKind,
+        mut launch: Launch,
+        mode: &str,
+    ) -> Result<Launch, String> {
+        if mode.is_empty() {
+            return Ok(launch);
+        }
+        let h = crate::application::harness::of(agent);
+        let flags = crate::application::harness::start_modes(h)
+            .find(|m| m.name == mode)
+            .and_then(|m| m.start)
+            .ok_or_else(|| format!("{} cannot start in this mode: {mode}", h.label()))?;
+        launch.args.extend(flags.iter().map(|f| f.to_string()));
+        Ok(launch)
+    }
+
     /// Relaunch `session_id` after its process died: resolve the id forward to
     /// the current conversation (lineage, plus Claude's resume forks), record
     /// it, and resume it when a transcript exists — otherwise start fresh
@@ -794,6 +814,25 @@ mod tests {
         for bad in ["--dangerous", "a b"] {
             assert!(start(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_session_starts_in_the_mode_picked_for_it() {
+        let agents = Agents::from_config(&Config::default());
+        let start = |kind, m: &str| agents.with_mode(kind, Launch::default(), m);
+        assert_eq!(
+            start(AgentKind::Claude, "plan mode").unwrap().args,
+            ["--permission-mode", "plan"]
+        );
+        assert_eq!(start(AgentKind::Hermes, "YOLO").unwrap().args, ["--yolo"]);
+        for kind in crate::application::harness::ALL {
+            assert!(start(kind, "").unwrap().args.is_empty());
+            assert!(start(kind, "--dangerous").is_err());
+        }
+        assert!(
+            start(AgentKind::Omp, "plan mode").is_err(),
+            "no flag starts it"
+        );
     }
 
     #[test]

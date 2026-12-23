@@ -465,11 +465,13 @@ impl AgentConsole for Hermes {
                     name: "asks first",
                     label: "Asks first",
                     detail: "Asks before a risky command",
+                    start: None,
                 },
                 ModeChoice {
                     name: "YOLO",
                     label: "YOLO",
                     detail: "Every command approved without asking",
+                    start: Some(&["--yolo"]),
                 },
             ],
         })

@@ -250,11 +250,13 @@ impl AgentConsole for Omp {
                     name: "default",
                     label: "Default",
                     detail: "Works as its settings say",
+                    start: None,
                 },
                 ModeChoice {
                     name: "plan mode",
                     label: "Plan",
                     detail: "Plans before it changes anything",
+                    start: None,
                 },
             ],
         })

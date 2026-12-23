@@ -339,21 +339,25 @@ const MODES: &[ModeChoice] = &[
         name: "manual mode",
         label: "Manual",
         detail: "Asks before it edits or runs a command",
+        start: Some(&["--permission-mode", "manual"]),
     },
     ModeChoice {
         name: "accept edits",
         label: "Accept edits",
         detail: "Edits files without asking",
+        start: Some(&["--permission-mode", "acceptEdits"]),
     },
     ModeChoice {
         name: "plan mode",
         label: "Plan",
         detail: "Plans before it changes anything",
+        start: Some(&["--permission-mode", "plan"]),
     },
     ModeChoice {
         name: "auto mode",
         label: "Auto",
         detail: "Acts alone; risky actions are checked first",
+        start: Some(&["--permission-mode", "auto"]),
     },
 ];
 

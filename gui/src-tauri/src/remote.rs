@@ -710,6 +710,7 @@ struct NewSession {
     name: String,
     agent: Option<String>,
     model: Option<String>,
+    mode: Option<String>,
     /// The desktop workspace to file it in, by name.
     workspace: Option<String>,
 }
@@ -1145,6 +1146,7 @@ fn gui_source(app: AppHandle) -> Source {
                     40,
                     new.agent,
                     new.model,
+                    new.mode,
                 )
                 .await?;
                 started_here(&app, &id, new.workspace);
@@ -2382,6 +2384,9 @@ struct CreateBody {
     agent: Option<String>,
     #[serde(default)]
     model: Option<String>,
+    /// One of the agent's `startModes`, by name.
+    #[serde(default)]
+    mode: Option<String>,
     /// The desktop workspace the device had picked, by name.
     #[serde(default)]
     workspace: Option<String>,
@@ -2427,6 +2432,7 @@ async fn api_create(
         name: body.name,
         agent: body.agent,
         model: body.model,
+        mode: body.mode,
         workspace: body.workspace,
     };
     match (src.create)(body.cwd, new).await {
@@ -4526,7 +4532,7 @@ pub(crate) mod tests {
                 Box::pin(async move { Ok(serde_json::json!([{ "value": agent }])) })
             }),
             create: Arc::new(|cwd, new| {
-                let name = [Some(new.name), new.model].map(Option::unwrap_or_default);
+                let name = [Some(new.name), new.model, new.mode].map(Option::unwrap_or_default);
                 let name = name.join("");
                 Box::pin(async move {
                     if cwd == "/nope" {
@@ -5067,10 +5073,10 @@ pub(crate) mod tests {
             "POST",
             "/api/sessions",
             &token,
-            r#"{"cwd":"/tmp","name":"x","model":"@m"}"#,
+            r#"{"cwd":"/tmp","name":"x","model":"@m","mode":"+plan"}"#,
         )
         .await;
-        assert!(body.contains(r#""id":"new-x@m""#), "{body}");
+        assert!(body.contains(r#""id":"new-x@m+plan""#), "{body}");
         let (code, body) = raw(&on, "GET", "/api/models/omp", &token, "").await;
         assert_eq!((code, body.contains("omp")), (200, true));
         assert_eq!(raw(&off, "GET", "/api/models/omp", &token, "").await.0, 403);

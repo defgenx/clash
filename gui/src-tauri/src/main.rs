@@ -1349,6 +1349,7 @@ fn set_notifications_enabled(state: State<'_, GuiState>, enabled: bool) {
 /// register → save name → status starting → daemon spawn). `agent` is
 /// `claude` | `omp`; absent means the configured default. `model`: one of
 /// `agent_models`, absent or empty for the agent's own default.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 async fn create_new_session(
     state: State<'_, GuiState>,
@@ -1358,6 +1359,7 @@ async fn create_new_session(
     rows: u16,
     agent: Option<String>,
     model: Option<String>,
+    mode: Option<String>,
 ) -> Result<String, String> {
     let agent = agent
         .as_deref()
@@ -1373,7 +1375,12 @@ async fn create_new_session(
     let agents = state.agents();
     let picked = model.as_deref().unwrap_or_default();
     // Refused before the session is registered.
-    agents.with_model(agent, Default::default(), picked)?;
+    let mode = mode.as_deref().unwrap_or_default();
+    agents.with_mode(
+        agent,
+        agents.with_model(agent, Default::default(), picked)?,
+        mode,
+    )?;
     let name = name.trim();
     let session_id = uuid::Uuid::now_v7().to_string();
 
@@ -1401,6 +1408,7 @@ async fn create_new_session(
     clash::infrastructure::hooks::write_session_status(&session_id, "starting");
 
     let launch = agents.with_model(agent, agents.fresh(agent, &session_id, cwd), picked)?;
+    let launch = agents.with_mode(agent, launch, mode)?;
     let mut control = state.control.lock().await;
     ensure_connected(&mut control).await;
     control
@@ -3159,6 +3167,7 @@ async fn create_worktree_session(
     rows: u16,
     agent: Option<String>,
     model: Option<String>,
+    mode: Option<String>,
 ) -> Result<String, String> {
     let agent = agent
         .as_deref()
@@ -3171,7 +3180,12 @@ async fn create_worktree_session(
     let agents = state.agents();
     let picked = model.as_deref().unwrap_or_default();
     // Refused before the worktree exists.
-    agents.with_model(agent, Default::default(), picked)?;
+    let mode = mode.as_deref().unwrap_or_default();
+    agents.with_mode(
+        agent,
+        agents.with_model(agent, Default::default(), picked)?,
+        mode,
+    )?;
     let (wt_str, git_branch) = create_worktree(&app, &name, &project_path, &name).await?;
     launch_stage(&app, &name, "spawn", None);
 
@@ -3189,6 +3203,7 @@ async fn create_worktree_session(
     clash::infrastructure::hooks::write_session_status(&session_id, "starting");
 
     let launch = agents.with_model(agent, agents.fresh(agent, &session_id, &wt_str), picked)?;
+    let launch = agents.with_mode(agent, launch, mode)?;
     let mut control = state.control.lock().await;
     ensure_connected(&mut control).await;
     control
