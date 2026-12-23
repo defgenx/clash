@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use super::{
-    builtin_names, default_model_option, push_configured, push_presets, AgentModels, Enforces,
-    Harness, ModelOption, StatusReport,
+    builtin_names, default_model_option, model, plain_token, push_catalog, push_configured,
+    push_presets, AgentModels, Enforces, Harness, ModelOption, StatusReport,
 };
 use crate::application::agent_console::{
     AgentConsole, EffortSwitch, Interjection, ModeSwitch, ModeVia, ModelSwitch,
@@ -18,32 +18,95 @@ pub struct Claude;
 /// How Claude Code is installed.
 const INSTALL: &str = "npm install -g @anthropic-ai/claude-code";
 
-/// The models clash offers on Claude Code: `(id, name)`.
-const MODELS: [(&str, &str); 4] = [
-    ("claude-opus-5-5", "Opus 5.5"),
-    ("claude-sonnet-5-5", "Sonnet 5.5"),
-    ("claude-haiku-5-5", "Haiku 5.5"),
-    ("claude-fable-5-2", "Fable 5.2"),
-];
-
+/// Offered only while Claude Code does not answer with its own list
+/// ([`parse_claude_models`]): `(id, name, detail)`.
 const PRESETS: [(&str, &str, &str); 4] = [
-    (MODELS[0].0, MODELS[0].1, MODELS[0].0),
-    (MODELS[1].0, MODELS[1].1, MODELS[1].0),
-    (MODELS[2].0, MODELS[2].1, MODELS[2].0),
-    (MODELS[3].0, MODELS[3].1, MODELS[3].0),
+    ("claude-opus-5-6", "Opus 5.6", "claude-opus-5-6"),
+    ("claude-fable-5-2", "Fable 5.2", "claude-fable-5-2"),
+    ("claude-sonnet-5-6", "Sonnet 5.6", "claude-sonnet-5-6"),
+    ("claude-haiku-5-5", "Haiku 5.5", "claude-haiku-5-5"),
 ];
 
-/// The name Claude Code shows for one of its model ids, and the id of a
-/// name; `None` for a model clash does not list.
-pub fn claude_model_name(id: &str) -> Option<&'static str> {
-    MODELS.iter().find(|(v, _)| *v == id).map(|(_, l)| *l)
+/// Asks Claude Code for its model list over its SDK protocol: `initialize`
+/// alone, so no prompt is sent and no session is saved.
+pub const LIST_MODELS_ARGS: [&str; 8] = [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--no-session-persistence",
+    "--strict-mcp-config",
+];
+pub const LIST_MODELS_REQUEST: &str =
+    "{\"type\":\"control_request\",\"request_id\":\"models\",\"request\":{\"subtype\":\"initialize\"}}\n";
+
+/// The models in Claude Code's `initialize` answer, in its `/model` order,
+/// each once by its full id: an alias (`opus`) is stored as the model it
+/// stands for, which is what a transcript names. Any other output lists nothing.
+pub fn parse_claude_models(out: &str) -> Vec<ModelOption> {
+    let answer = out
+        .lines()
+        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .find(|v| v["type"] == "control_response");
+    let mut models: Vec<ModelOption> = Vec::new();
+    let listed = answer
+        .as_ref()
+        .and_then(|v| v["response"]["response"]["models"].as_array());
+    for m in listed.into_iter().flatten() {
+        let text = |k: &str| m[k].as_str().map(str::trim).filter(|s| !s.is_empty());
+        let Some(value) = text("value").filter(|v| *v != "default") else {
+            continue;
+        };
+        let id = text("resolvedModel").unwrap_or(value);
+        if !plain_token(id) || models.iter().any(|o| o.value == id) {
+            continue;
+        }
+        models.push(model(id, text("displayName").unwrap_or(id), id));
+    }
+    models
 }
 
-pub fn claude_model_id(name: &str) -> Option<&'static str> {
-    MODELS
-        .iter()
-        .find(|(_, l)| l.eq_ignore_ascii_case(name))
-        .map(|(v, _)| *v)
+/// The name Claude Code shows for a model id: `claude-opus-5-6` is *Opus
+/// 5.6*, a dated id included. `None` for an id of another shape.
+pub fn claude_model_name(id: &str) -> Option<String> {
+    let mut parts = id.strip_prefix("claude-")?.split('-');
+    let family = parts.next().filter(|f| is_family(f))?;
+    let mut version: Vec<&str> = parts.collect();
+    if version.len() > 1 && version.last().is_some_and(|d| d.len() == 8) {
+        version.pop();
+    }
+    if !is_version(&version) {
+        return None;
+    }
+    let (first, rest) = family.split_at(1);
+    Some(format!(
+        "{}{rest} {}",
+        first.to_uppercase(),
+        version.join(".")
+    ))
+}
+
+/// The id behind a name Claude Code shows: *Opus 5.6* is `claude-opus-5-6`.
+pub fn claude_model_id(name: &str) -> Option<String> {
+    let (family, version) = name.trim().split_once(' ')?;
+    let family = family.to_lowercase();
+    let version: Vec<&str> = version.split('.').collect();
+    (is_family(&family) && is_version(&version))
+        .then(|| format!("claude-{family}-{}", version.join("-")))
+}
+
+fn is_family(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase())
+}
+
+/// One or two numbers (`5`, `5.6`).
+fn is_version(parts: &[&str]) -> bool {
+    matches!(parts.len(), 1 | 2)
+        && parts
+            .iter()
+            .all(|p| matches!(p.len(), 1 | 2) && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
 impl Harness for Claude {
@@ -138,10 +201,14 @@ impl Harness for Claude {
     fn model_presets(&self) -> &'static [(&'static str, &'static str, &'static str)] {
         &PRESETS
     }
-    /// Its presets come first: they carry the names Claude Code shows.
+    /// Its own list, or the presets while it gives none; both come before the
+    /// configured model, as they carry the names Claude Code shows.
     fn models(&self, m: &AgentModels) -> Vec<ModelOption> {
         let mut out = vec![default_model_option()];
-        push_presets(&mut out, self.model_presets());
+        if m.catalog.is_empty() {
+            push_presets(&mut out, self.model_presets());
+        }
+        push_catalog(&mut out, &m.catalog);
         push_configured(&mut out, m);
         out
     }

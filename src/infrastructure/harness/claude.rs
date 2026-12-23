@@ -9,6 +9,7 @@ use std::time::Duration;
 use super::{ran_ok, Reporting, Runtime, SessionStore, Settings};
 use crate::application::activity::SeenModel;
 use crate::application::agent_browser::{self, McpServer, McpState};
+use crate::application::harness::ModelOption;
 use crate::application::usage::SessionUsage;
 use crate::domain::entities::AgentKind;
 use crate::infrastructure::config::Config;
@@ -59,6 +60,9 @@ impl Runtime for Claude {
             run_bounded(cmd, Duration::from_secs(30))?,
             "claude mcp remove",
         )
+    }
+    fn catalog(&self, s: &Settings) -> Vec<ModelOption> {
+        crate::infrastructure::model_catalog::claude_models(&s.bin)
     }
     fn settings(&self, cfg: &Config) -> Settings {
         Settings {

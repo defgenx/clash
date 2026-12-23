@@ -656,13 +656,14 @@ mod tests {
             values(&o[0]),
             [
                 "",
-                "claude-opus-5-5",
-                "claude-sonnet-5-5",
+                "claude-opus-5-6",
+                "claude-fable-5-2",
+                "claude-sonnet-5-6",
                 "claude-haiku-5-5",
-                "claude-fable-5-2"
+                "claude-opus-5-5"
             ]
         );
-        assert_eq!(o[0].models[1].label, "Opus 5.5");
+        assert_eq!(o[0].models[1].label, "Opus 5.6");
         assert_eq!(values(&o[1]), ["", "gpt-5", "opus", "sonnet"]);
         assert_eq!(values(&o[2]), [""]);
         assert_eq!(o[0].default_autonomy, "auto");
@@ -707,6 +708,56 @@ mod tests {
         assert!(!model_allowed(&o, "hermes", "claude-opus-5-5", ""));
         assert!(model_allowed(&o, "hermes", "old-model", "old-model"));
         assert!(!model_allowed(&o, "codex", "", ""));
+    }
+
+    #[test]
+    fn claude_offers_the_models_it_lists_itself() {
+        let out = concat!(
+            r#"{"type":"system","subtype":"hook_started"}"#,
+            "\n",
+            r#"{"type":"control_response","response":{"subtype":"success","request_id":"models","response":{"models":[
+            {"value":"default","resolvedModel":"claude-opus-9","displayName":"Default (recommended)"},
+            {"value":"opus","resolvedModel":"claude-opus-9","displayName":"Opus 9"},
+            {"value":"claude-opus-9","resolvedModel":"claude-opus-9","displayName":"Opus 9"},
+            {"value":"claude-haiku-4-5-20251001","displayName":"Haiku 4.5"},
+            {"value":"--flag","displayName":"x"}]}}}"#
+        );
+        let lines: Vec<&str> = out.splitn(2, '\n').collect();
+        let cat =
+            claude::parse_claude_models(&format!("{}\n{}\n", lines[0], lines[1].replace('\n', "")));
+        let models = AgentModels {
+            lead: "claude-opus-9".into(),
+            lead_setting: "workflows.lead_model",
+            catalog: cat,
+        };
+        let offered = of(AgentKind::Claude).models(&models);
+        let rows: Vec<_> = offered.iter().map(|m| (&*m.value, &*m.label)).collect();
+        assert_eq!(
+            rows,
+            [
+                ("", "Default"),
+                ("claude-opus-9", "Opus 9"),
+                ("claude-haiku-4-5-20251001", "Haiku 4.5"),
+            ]
+        );
+        assert!(claude::parse_claude_models("not json").is_empty());
+    }
+
+    #[test]
+    fn claude_ids_and_names_say_the_same_model() {
+        use claude::{claude_model_id as id, claude_model_name as name};
+        assert_eq!(name("claude-opus-5-6").as_deref(), Some("Opus 5.6"));
+        assert_eq!(name("claude-sonnet-5").as_deref(), Some("Sonnet 5"));
+        assert_eq!(
+            name("claude-haiku-4-5-20251001").as_deref(),
+            Some("Haiku 4.5")
+        );
+        for other in ["opus", "claude-3-7-sonnet", "claude-opus-5-5[1m]", "gpt-5"] {
+            assert_eq!(name(other), None, "{other}");
+        }
+        assert_eq!(id("Opus 5.6").as_deref(), Some("claude-opus-5-6"));
+        assert_eq!(id("Opus 5.6 (1M context)"), None);
+        assert_eq!(id("default"), None);
     }
 
     #[test]

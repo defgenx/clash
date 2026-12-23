@@ -1271,8 +1271,8 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
 - **The model chip.** The toolbar's model name is a button where the agent
   has a model command, and every agent does: Claude Code, OMP and Hermes all
   take the model after `/model`. The chip opens a menu of the agent's models
-  (`conversation_models`, the list the keeper editor offers: OMP's from
-  `omp models --json`), the session's own marked *current*, and a pick sends
+  (`conversation_models`, the list the keeper editor offers: the one the agent
+  CLI gives itself, so a model that just came out is there), the session's own marked *current*, and a pick sends
   `/model <id>`, at once at an idle prompt or mid-turn on Claude Code and OMP
   (`hurry`), queued otherwise (Hermes mid-turn); a toast says which. The effort
   chip sends the same way. The switch is not a

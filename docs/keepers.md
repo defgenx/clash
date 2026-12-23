@@ -493,20 +493,25 @@ agent (or the one the keeper already had, so a changed setting never locks a
 keeper's form). A keeper saved with no model runs on clash's model for its
 agent (`keeper::effective_model`: the three `workflows.*_model` settings, read
 at every launch and resume, as do the sessions it starts); only when that
-setting is empty too does the agent CLI pick. The models are that default, clash's list for Claude
-Code (Opus, Sonnet, Haiku, Fable), OMP's `opus`/`sonnet` aliases, the model
+setting is empty too does the agent CLI pick. The models are that default, OMP's `opus`/`sonnet` aliases, the model
 already configured for workflows on that agent, and the models the agent CLI
 itself lists:
 
+- **Claude Code**: every model its own `/model` lists, stored by its full id.
+  clash asks over the SDK protocol (`initialize`, in safe mode): no prompt is
+  sent, no session saved and no hook run. While `claude` gives no list (missing,
+  slow, or too old), clash offers a short built-in one.
 - **OMP**: every chat model `omp models --json` prints (OpenRouter, Bedrock…),
   stored by its selector (`openrouter/anthropic/claude-…`) and passed as
-  `--model`. clash asks once every ten minutes; a missing or slow `omp` (8 s
-  limit) lists nothing extra.
+  `--model`. A missing or slow `omp` lists
+  nothing extra.
 - **Hermes**: every model in Hermes's own `provider_models_cache.json` (in its
   home), stored as `provider:model` (`openrouter:anthropic/claude-…`) and
   launched as `--provider <provider> --model <model>`. clash reads only that
   file — never Hermes's `.env` or `auth.json`. A provider appears once Hermes
   has fetched its list.
+
+clash asks Claude Code and OMP at most once every ten minutes, 8 s each.
 
 The editor lists them by provider under clash's presets, with a filter field (`docs/gui.md` → *Choosing a model*).
 

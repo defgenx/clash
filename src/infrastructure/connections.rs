@@ -88,22 +88,41 @@ pub fn run_bounded(cmd: Command, timeout: Duration) -> Result<Ran, String> {
     run_controlled(cmd, timeout, &RunControl::default())
 }
 
+/// [`run_bounded`] with `input` on its stdin, then end of file. Short inputs
+/// only: it is written whole before the deadline starts.
+pub fn run_bounded_with_input(cmd: Command, input: &str, timeout: Duration) -> Result<Ran, String> {
+    run(cmd, timeout, &RunControl::default(), Some(input))
+}
+
 /// [`run_bounded`] under `control`: a pause stops the process group (SIGSTOP)
 /// and its deadline until resumed, a stop kills it and answers [`STOPPED`].
 pub fn run_controlled(
+    cmd: Command,
+    timeout: Duration,
+    control: &RunControl,
+) -> Result<Ran, String> {
+    run(cmd, timeout, control, None)
+}
+
+fn run(
     mut cmd: Command,
     timeout: Duration,
     control: &RunControl,
+    input: Option<&str>,
 ) -> Result<Ran, String> {
     let name = cmd.get_program().to_string_lossy().into_owned();
     // Its own process group, so a timeout also kills the children that hold its pipes.
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let mut child = cmd
-        .stdin(Stdio::null())
+        .stdin(input.map_or_else(Stdio::null, |_| Stdio::piped()))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("{name} not started: {e}"))?;
+    if let (Some(text), Some(mut pipe)) = (input, child.stdin.take()) {
+        // A program that exits without reading breaks the pipe; its status says so.
+        let _ = std::io::Write::write_all(&mut pipe, text.as_bytes());
+    }
     let drain = |pipe: Option<Box<dyn Read + Send>>| {
         std::thread::spawn(move || {
             let mut out = String::new();

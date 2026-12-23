@@ -663,14 +663,10 @@ pub fn latest_model<'a>(lines: impl DoubleEndedIterator<Item = &'a str>) -> Opti
         }
         let s = seen.as_mut()?;
         if s.id.is_empty() {
-            s.id = super::harness::claude::claude_model_id(&s.name)
-                .unwrap_or_default()
-                .to_string();
+            s.id = super::harness::claude::claude_model_id(&s.name).unwrap_or_default();
         }
         if s.name.is_empty() {
-            s.name = super::harness::claude::claude_model_name(&s.id)
-                .unwrap_or_default()
-                .to_string();
+            s.name = super::harness::claude::claude_model_name(&s.id).unwrap_or_default();
         }
         if !s.id.is_empty() && !s.name.is_empty() {
             break;
@@ -716,8 +712,7 @@ pub fn claude_launch_model(
         .or_else(from_settings)
         .map(|m| m.trim().to_string())
         .filter(|m| !m.is_empty())?;
-    let name =
-        super::harness::claude::claude_model_name(&id).map_or_else(|| id.clone(), str::to_string);
+    let name = super::harness::claude::claude_model_name(&id).unwrap_or_else(|| id.clone());
     Some(SeenModel { id, name })
 }
 
@@ -790,7 +785,8 @@ fn switched_to(text: &str) -> Option<String> {
         .or_else(|| plain.strip_prefix("Kept model as "))?;
     let rest = rest.trim_start_matches('`');
     let name = rest.split(['`', '\n', '<']).next()?.trim();
-    // `Default (Opus 5.5)`: the default names the model it is.
+    // `Opus 5.6 (default)` and `Default (Opus 5.5)`: both name the model.
+    let name = name.strip_suffix(" (default)").unwrap_or(name);
     let name = name
         .strip_suffix(')')
         .and_then(|n| n.rsplit_once(" ("))
@@ -1606,10 +1602,9 @@ mod tests {
                 name: name.into(),
             })
         };
-        // A model clash does not list is named by its id.
         assert_eq!(
             latest_model(lines.into_iter()),
-            seen("claude-sonnet-4", "claude-sonnet-4")
+            seen("claude-sonnet-4", "Sonnet 4")
         );
         // OMP: `type: message`, the role inside.
         let omp =
@@ -1715,6 +1710,11 @@ mod tests {
         assert_eq!(
             latest_model([default].into_iter()),
             seen("claude-opus-5-5", "Opus 5.5")
+        );
+        let marked = r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Set model to `Opus 5.6 (default)` and saved as your default for new sessions</local-command-stdout>"}}"#;
+        assert_eq!(
+            latest_model([marked].into_iter()),
+            seen("claude-opus-5-6", "Opus 5.6")
         );
         // A cancelled picker says nothing.
         let cancel = r#"{"type":"system","subtype":"local_command","content":"<local-command-stdout>Cancelled</local-command-stdout>","commandRun":{"command":"model"}}"#;
