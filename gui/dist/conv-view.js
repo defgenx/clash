@@ -1120,7 +1120,10 @@
         if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) convPaletteRefresh(ctl);
       });
       ta.addEventListener("click", () => convPaletteRefresh(ctl));
-      ta.addEventListener("blur", () => convPaletteSet(ctl, null));
+      // The model menu's filter is part of the menu: moving there keeps it open.
+      ta.addEventListener("blur", (e) => {
+        if (!e.relatedTarget || e.relatedTarget !== ctl.palFilter) convPaletteSet(ctl, null);
+      });
       ta.addEventListener("paste", (e) => {
         const files = e.clipboardData && e.clipboardData.files;
         if (!files || !files.length) return;
@@ -1612,6 +1615,9 @@
       if (ctl.palFilter) return ctl.palFilter;
       const f = Object.assign(document.createElement("input"), { type: "search", spellcheck: false });
       f.className = "conv-pal-filter";
+      f.onblur = (e) => {
+        if (e.relatedTarget !== ctl.ta) convPaletteSet(ctl, null);
+      };
       f.oninput = () => ctl.pal && ctl.pal.kind === "model" && convModelPalette(ctl, ctl.pal.all, f.value);
       f.onkeydown = (e) => {
         const pal = ctl.pal;
