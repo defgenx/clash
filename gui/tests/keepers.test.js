@@ -49,7 +49,7 @@ test("a keeper is paused fully, holds its calls, or runs, and offers the way out
   const app = require("./app-src").appSource();
   const phone = fs.readFileSync(path.join(__dirname, "..", "dist", "remote", "remote.js"), "utf8");
   assert.match(app, /invoke\("set_keeper_pause", \{ id, mode: p\.mode \}\)/);
-  assert.match(phone, /\/pause`, \{ mode: p\.mode \}/);
+  assert.match(phone, /"pause", \{ mode: p\.mode \}/);
   assert.doesNotMatch(app + phone, /set_keeper_paused|paused: !card\.paused/);
   const rs = fs.readFileSync(path.join(__dirname, "..", "..", "src", "application", "keeper.rs"), "utf8");
   for (const m of ["off", "hold", "full"]) assert.match(rs, new RegExp(`Pause::\\w+ => "${m}"`), m);
@@ -469,7 +469,12 @@ test("the phone page shows keepers through the desktop's own model", () => {
   assert.match(js, /keeperCard\(v, data\.sessions/);
   // Call and pause are actions: offered only when the desktop allows them.
   assert.match(js, /const may = actionsOn\(\);/);
-  for (const route of ["/call`", "/pause`"]) assert.ok(js.includes(route), route);
+  // Every action the machine takes on a keeper has its button here, and all go
+  // through the one helper that says how it went.
+  const ops = [...rs.matchAll(/"\/api\/keepers\/\{id\}\/(\w+)",/g)].map((m) => m[1]).filter((op) => op !== "hook");
+  assert.deepEqual(ops, ["call", "pause", "clear", "recall", "cancel", "settle", "rule", "continue"]);
+  for (const op of ops) assert.match(js, new RegExp(`keeperAct\\([^\\n]*"${op}",`), op);
+  assert.equal(js.split("/api/keepers/").length, 2, "one place builds the route");
 });
 
 test("the model picker groups by provider, presets first, and the search keeps the current model", () => {

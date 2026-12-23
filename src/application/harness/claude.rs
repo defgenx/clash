@@ -7,7 +7,7 @@ use super::{
     push_presets, AgentModels, Enforces, Harness, ModelOption, StatusReport,
 };
 use crate::application::agent_console::{
-    AgentConsole, EffortSwitch, Interjection, ModeSwitch, ModeVia, ModelSwitch,
+    AgentConsole, EffortSwitch, Interjection, ModeChoice, ModeSwitch, ModeVia, ModelSwitch,
 };
 use crate::application::autonomy::{exact, nearest, Autonomy, Mapping};
 use crate::application::remote::DialogShape;
@@ -334,24 +334,45 @@ impl Harness for Claude {
     }
 }
 
-/// Claude Code's mode, from its footer: `⏵⏵ auto mode on (shift+tab to
-/// cycle)` names it, and the default mode shows `? for shortcuts` instead.
-/// Neither on screen (a dialog covers the footer): unknown.
+const MODES: &[ModeChoice] = &[
+    ModeChoice {
+        name: "manual mode",
+        label: "Manual",
+        detail: "Asks before it edits or runs a command",
+    },
+    ModeChoice {
+        name: "accept edits",
+        label: "Accept edits",
+        detail: "Edits files without asking",
+    },
+    ModeChoice {
+        name: "plan mode",
+        label: "Plan",
+        detail: "Plans before it changes anything",
+    },
+    ModeChoice {
+        name: "auto mode",
+        label: "Auto",
+        detail: "Acts alone; risky actions are checked first",
+    },
+];
+
+/// Claude Code's mode, from its footer: `⏵⏵ auto mode on` or `⏸ plan mode on`,
+/// whose `(shift+tab to cycle)` is missing in manual mode and on a narrow
+/// screen. An older version shows `? for shortcuts` in manual mode. Neither on
+/// screen (a dialog covers the footer): unknown.
 fn claude_mode(lines: &[String]) -> Option<String> {
     let tail = &lines[lines.len().saturating_sub(8)..];
     let named = tail.iter().rev().find_map(|l| {
-        let (before, _) = l.split_once("(shift+tab to cycle)")?;
-        let name = before
-            .rsplit('·')
-            .next()?
-            .trim_matches(|c: char| !c.is_alphanumeric())
-            .trim_end_matches(" on");
-        (!name.is_empty()).then(|| name.to_string())
+        let (_, footer) = l.split_once("⏵⏵ ").or_else(|| l.split_once("⏸ "))?;
+        let (name, rest) = footer.split_once(" on")?;
+        let whole = rest.is_empty() || rest.starts_with(' ');
+        (whole && !name.trim().is_empty()).then(|| name.trim().to_string())
     });
     named.or_else(|| {
         tail.iter()
             .any(|l| l.contains("? for shortcuts"))
-            .then(|| "default".to_string())
+            .then(|| "manual mode".to_string())
     })
 }
 
@@ -378,12 +399,24 @@ impl AgentConsole for Claude {
             via: ModeVia::Key("shift-tab"),
             chord: "shift+Tab",
             label: "⇧⇥ Mode",
-            title: "Cycle Claude Code's mode (Shift+Tab): ask, accept edits, plan…",
+            title: "Claude Code's mode (Shift+Tab cycles it)",
+            modes: MODES,
         })
     }
 
     fn mode_on_screen(&self, lines: &[String]) -> Option<String> {
         claude_mode(lines)
+    }
+
+    fn mode_named(&self, recorded: &str) -> Option<&'static str> {
+        Some(match recorded {
+            "default" | "manual" => "manual mode",
+            "acceptEdits" => "accept edits",
+            "plan" => "plan mode",
+            "auto" => "auto mode",
+            "bypassPermissions" => "bypass permissions",
+            _ => return None,
+        })
     }
 
     /// Its question dialog: a last option that takes text, a tab per

@@ -2,7 +2,7 @@
 
 use super::{builtin_names, plain_token, Harness, ModelOption, StatusReport};
 use crate::application::agent_console::{
-    status_parts, AgentConsole, EffortSwitch, ModeSwitch, ModeVia, ModelSwitch,
+    status_parts, AgentConsole, EffortSwitch, ModeChoice, ModeSwitch, ModeVia, ModelSwitch,
 };
 use crate::application::autonomy::{exact, nearest, Autonomy, Mapping};
 use crate::domain::entities::AgentKind;
@@ -244,7 +244,19 @@ impl AgentConsole for Omp {
             via: ModeVia::Key("alt-shift-p"),
             chord: "alt+shift+KeyP",
             label: "⌥⇧P Mode",
-            title: "Toggle OMP's plan mode (Alt+Shift+P): it plans before it changes anything",
+            title: "OMP's mode (Alt+Shift+P toggles plan mode)",
+            modes: &[
+                ModeChoice {
+                    name: "default",
+                    label: "Default",
+                    detail: "Works as its settings say",
+                },
+                ModeChoice {
+                    name: "plan mode",
+                    label: "Plan",
+                    detail: "Plans before it changes anything",
+                },
+            ],
         })
     }
 

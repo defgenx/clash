@@ -545,7 +545,10 @@ test("a mode chord is its modifiers and its key code, exactly", () => {
 });
 
 test("a mode switch says where it landed, or that it waits", () => {
-  assert.equal(c.modeNotice({ was: "auto mode", now: "plan mode" }), "Mode: plan mode");
+  const mode = { modes: [{ name: "plan mode", label: "Plan", detail: "plans" }, { name: "auto mode", label: "Auto", detail: "acts" }] };
+  assert.equal(c.modeNotice({ mode, was: "auto mode", now: "plan mode" }), "Mode: Plan");
+  assert.deepEqual([c.modeLabel(mode, "auto mode"), c.modeLabel(mode, "bypass permissions"), c.modeLabel(mode, "")], ["Auto", "Bypass permissions", "Mode"]);
+  assert.deepEqual(c.modeRows(mode, "auto mode").map((r) => [r.value, r.name, r.current]), [["plan mode", "Plan", false], ["auto mode", "Auto", true]]);
   assert.equal(c.modeNotice({ was: "plan mode", now: "plan mode" }), "Mode switch sent");
   assert.equal(c.modeNotice({ was: "", now: "" }), "Mode switch sent", "a screen that names no mode");
   assert.equal(c.modeNotice({ was: "asks first", now: "asks first", outcome: "queued" }), "The mode changes when the session is next idle");

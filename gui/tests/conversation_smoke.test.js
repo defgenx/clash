@@ -59,6 +59,8 @@ const FUNCTIONS = [
   "convCaps",
   "convInterrupt",
   "convCycleMode",
+  "convModeClick",
+  "convModeSend",
   "convModelClick",
   "convModelSend",
   "convEffortClick",
@@ -132,7 +134,7 @@ const CARDS = [
 
 // What the backend reports for each agent, on every `get_session_turns` reply.
 const REPORTED = {
-  claude: { label: "Claude Code", interject: true, interjectVia: "type", blocked: null, mode: { key: "shift-tab", chord: "shift+Tab", label: "⇧⇥ Mode", title: "Cycle the mode" }, stopKey: "esc", modelSwitch: { command: "model" }, effortSwitch: { command: "effort", levels: ["low", "medium", "high", "xhigh", "max", "auto"] } },
+  claude: { label: "Claude Code", interject: true, interjectVia: "type", blocked: null, mode: { key: "shift-tab", chord: "shift+Tab", label: "⇧⇥ Mode", title: "Cycle the mode", modes: [{ name: "manual mode", label: "Manual", detail: "asks" }, { name: "plan mode", label: "Plan", detail: "plans" }, { name: "auto mode", label: "Auto", detail: "acts" }] }, stopKey: "esc", modelSwitch: { command: "model" }, effortSwitch: { command: "effort", levels: ["low", "medium", "high", "xhigh", "max", "auto"] } },
   omp: { label: "OMP", interject: false, interjectVia: null, blocked: null, mode: { key: "alt-shift-p", chord: "alt+shift+KeyP", label: "⌥⇧P Mode", title: "Toggle plan mode" }, stopKey: "esc", modelSwitch: { command: "model" }, effortSwitch: { command: "effort", levels: ["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"] } },
   hermes: { label: "Hermes", interject: true, interjectVia: "command", blocked: null, mode: { command: "yolo", chord: "shift+Tab", label: "⇧⇥ Mode", title: "Toggle YOLO mode" }, stopKey: "ctrl-c", stopGuardMs: 2000, modelSwitch: { command: "model" }, effortSwitch: { command: "reasoning", levels: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"] } },
 };
@@ -893,12 +895,35 @@ test("the mode chip names the mode the screen shows, and follows a press", async
   await settle();
   await settle();
   const chip = () => descendants(h.root).find((e) => String(e.className || "").includes("conv-mode"));
-  assert.equal(chip().textContent, "⇧⇥ auto mode");
-  await chip().onclick();
+  const label = () => chip().children[0].textContent;
+  assert.equal(label(), "Auto");
+  keydown(h.ta, "Tab", { code: "Tab", shiftKey: true });
   await settle();
   await settle();
-  assert.equal(chip().textContent, "⇧⇥ plan mode");
-  assert.ok(h.seen.toasts.includes("Mode: plan mode"));
+  assert.equal(label(), "Plan");
+  assert.ok(h.seen.toasts.includes("Mode: Plan"));
+});
+
+test("the mode menu lists the agent's modes and switches straight to the one picked", async () => {
+  const h = await open({ session: { status: "Waiting", agent: "claude" }, replies: { conversation_screen: () => ({ prompt: null, hash: "1", mode: "auto mode" }), conversation_mode: ({ mode }) => (mode === "plan mode" ? "auto mode" : mode) } });
+  h.timers[0].fn();
+  await settle();
+  await settle();
+  const chip = descendants(h.root).find((e) => String(e.className || "").includes("conv-mode"));
+  const rows = () => classed(h.root, "conv-pal-row");
+  await chip.onclick();
+  assert.deepEqual(rows().map((r) => r.children[0].textContent), ["Manual", "Plan", "Auto"]);
+  rows()[0].onclick();
+  await settle();
+  await settle();
+  assert.deepEqual(plain(h.calls.filter(([c]) => c === "conversation_mode").map(([, a]) => a)), [{ sessionId: "s1", mode: "manual mode" }]);
+  assert.equal(chip.children[0].textContent, "Manual");
+  assert.ok(h.seen.toasts.includes("Mode: Manual"));
+  await chip.onclick();
+  rows()[1].onclick();
+  await settle();
+  await settle();
+  assert.ok(h.seen.toasts.includes("This session does not offer Plan: it is in Auto"), h.seen.toasts.join("|"));
 });
 
 test("every agent's mode is switched by its own keys from the field, the way its console takes it", async () => {
@@ -934,16 +959,17 @@ test("Claude Code keeps every control; OMP and Hermes simply lack the ones they 
   const claude = await open({ session: { status: "Thinking", agent: "claude" } });
   const names = (root) => texts(root);
   type(claude.ta, "x");
-  assert.ok(names(claude.root).includes("⇧⇥ Mode") && names(claude.root).includes("Queue"));
+  assert.ok(names(claude.root).includes("Mode") && names(claude.root).includes("Queue"));
   assert.ok(names(claude.root).some((x) => x.includes("⌥↵ queue")));
-  await button(claude.root, "⇧⇥ Mode").onclick();
+  keydown(claude.ta, "Tab", { code: "Tab", shiftKey: true });
+  await settle();
   assert.deepEqual(plain(claude.calls.filter(([c]) => c === "conversation_key").map(([, a]) => a)), [{ sessionId: "s1", key: "shift-tab" }]);
   for (const agent of ["omp", "hermes"]) {
     const other = await open({ session: { status: "Thinking", agent } });
     type(other.ta, "x");
     assert.ok(names(other.root).includes(agent === "omp" ? "OMP" : "Hermes"), "its own name in the strip");
     const mode = descendants(other.root).find((e) => String(e.className || "").includes("conv-mode"));
-    assert.equal(mode.textContent, agent === "omp" ? "⌥⇧P Mode" : "⇧⇥ Mode", "its own mode keys on the chip");
+    assert.equal(mode.children[0].textContent, "Mode", "a mode chip, before the screen named one");
     const interjects = agent === "hermes";
     assert.equal(button(other.root, "Interject now").className.includes("hidden"), !interjects, "OMP has no interject; Hermes takes /steer");
     assert.equal(names(other.root).some((x) => x.includes("⌥↵")), interjects);
@@ -1153,7 +1179,8 @@ test("the card's hint follows the keyboard: field or card", async () => {
 
 test("the mode key's refusal is said in its own words", async () => {
   const h = await open({ session: { status: "Thinking" }, replies: { conversation_key: () => Promise.reject("prompting: a question is on screen, answer it first") } });
-  await button(h.root, "⇧⇥ Mode").onclick();
+  keydown(h.ta, "Tab", { code: "Tab", shiftKey: true });
+  await settle();
   await settle();
   assert.ok(h.seen.toasts.includes("a question is on screen, answer it first"), h.seen.toasts.join("|"));
 });
@@ -1227,7 +1254,7 @@ test("a narrow composer's … lists the usable chips, and a row does what its ch
   assert.equal(more.className.includes("hidden"), false, "model and effort can switch: … is there");
   await more.onclick();
   await settle();
-  assert.deepEqual(classed(h.root, "conv-pal-row").map((r) => r.children[0].textContent), ["Model", "Effort", "Next mode"]);
+  assert.deepEqual(classed(h.root, "conv-pal-row").map((r) => r.children[0].textContent), ["Model", "Effort"]);
   assert.deepEqual(classed(h.root, "conv-pal-group").map((g) => g.textContent), ["Claude Code"], "the menu is headed by the agent it sets");
   assert.match(more.title, /^Claude Code: /, "the button names the agent whose settings it opens");
   await classed(h.root, "conv-pal-row")[0].onclick();

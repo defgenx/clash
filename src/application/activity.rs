@@ -841,6 +841,18 @@ pub fn latest_effort<'a>(lines: impl DoubleEndedIterator<Item = &'a str>) -> Opt
     })
 }
 
+/// The permission mode the transcript last records (Claude Code's
+/// `permissionMode`), in the agent's own word.
+pub fn latest_mode<'a>(lines: impl DoubleEndedIterator<Item = &'a str>) -> Option<String> {
+    lines.rev().find_map(|line| {
+        if !line.contains("\"permissionMode\"") {
+            return None;
+        }
+        let v = serde_json::from_str::<Value>(line).ok()?;
+        v.get("permissionMode")?.as_str().map(str::to_string)
+    })
+}
+
 /// The newest `count` turns of `turns`, and how many there were.
 pub fn newest_turns(mut turns: Vec<Run>, count: usize) -> (Vec<Run>, usize) {
     let total = turns.len();
@@ -1734,6 +1746,17 @@ mod tests {
             latest_model([attach, reply, to_mythos].into_iter()),
             seen("claude-mythos-1", "Mythos 1")
         );
+    }
+
+    #[test]
+    fn the_mode_is_the_newest_the_transcript_records() {
+        let lines = [
+            r#"{"type":"user","permissionMode":"auto","message":{}}"#,
+            r#"{"type":"permission-mode","permissionMode":"plan"}"#,
+            r#"{"type":"user","message":{"content":"say \"permissionMode\""}}"#,
+        ];
+        assert_eq!(latest_mode(lines.into_iter()), Some("plan".to_string()));
+        assert_eq!(latest_mode(["{}", "nope"].into_iter()), None);
     }
 
     #[test]

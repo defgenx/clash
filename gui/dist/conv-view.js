@@ -1027,8 +1027,9 @@
         modelName: keeperEl("span", "conv-chip-label"),
         effort: keeperEl("button", "conv-chip effort hidden"),
         effortName: keeperEl("span", "conv-chip-label"),
-        mode: keeperEl("button", "conv-chip conv-mode hidden", "Mode"),
-        // A narrow composer folds model, effort and mode into this menu (CSS).
+        mode: keeperEl("button", "conv-chip conv-mode hidden"),
+        modeName: keeperEl("span", "conv-chip-label", "Mode"),
+        // A narrow composer folds model and effort into this menu (CSS).
         more: keeperEl("button", "conv-chip conv-more hidden"),
         dot: keeperEl("span", "conv-dot"),
         text: keeperEl("span", "conv-state-text"),
@@ -1049,7 +1050,11 @@
       els.effort.onmousedown = (e) => e.preventDefault();
       els.effort.onclick = () => convEffortClick(ctl);
       els.mode.type = "button";
-      els.mode.onclick = () => busyButton(els.mode, () => convCycleMode(ctl));
+      const modeCaret = keeperEl("span", "conv-chip-caret");
+      modeCaret.innerHTML = svgIcon("chevron", 10);
+      els.mode.append(els.modeName, modeCaret);
+      els.mode.onmousedown = (e) => e.preventDefault();
+      els.mode.onclick = () => convModeClick(ctl);
       els.more.type = "button";
       els.more.innerHTML = svgIcon("kebab", 16);
       els.more.onmousedown = (e) => e.preventDefault();
@@ -1571,7 +1576,37 @@
         const was = ctl.modeName;
         await convPollScreen(ctl);
         if (ctl.stopped) return;
-        flashToast(modeNotice({ was, now: ctl.modeName, outcome }));
+        flashToast(modeNotice({ mode, was, now: ctl.modeName, outcome }));
+        convLiveTick(ctl, Date.now());
+      } catch (e) {
+        flashToast(refusal(e).text || `Could not change the mode: ${e}`);
+      }
+    }
+
+    /// The mode chip: a menu of the agent's modes, switched from here. A machine
+    /// that lists none (an older clash) cycles instead.
+    function convModeClick(ctl) {
+      const rows = modeRows(convCaps(ctl).mode, convModeName(ctl));
+      if (!rows.length) return busyButton(ctl.stripEls.mode, () => convCycleMode(ctl));
+      if (ctl.pal && ctl.pal.kind === "mode") return convPaletteSet(ctl, null);
+      if (!(typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches)) ctl.ta.focus();
+      convPaletteSet(ctl, { kind: "mode", items: rows, active: Math.max(0, rows.findIndex((r) => r.current)) });
+    }
+
+    /// The mode the session is in: the screen's word, else the one its
+    /// transcript last recorded.
+    const convModeName = (ctl) => ctl.modeName || (ctl.data && ctl.data.mode) || "";
+
+    /// Switch to the picked mode. A console whose mode is a command toggles it.
+    async function convModeSend(ctl, row) {
+      const mode = convCaps(ctl).mode;
+      if (!mode || row.current) return;
+      if (mode.command) return convCycleMode(ctl);
+      try {
+        const now = await invoke("conversation_mode", { sessionId: ctl.src.sessionId, mode: row.value });
+        if (ctl.stopped) return;
+        ctl.modeName = String(now || "").slice(0, 40);
+        flashToast(modePicked(mode, row.value, ctl.modeName));
         convLiveTick(ctl, Date.now());
       } catch (e) {
         flashToast(refusal(e).text || `Could not change the mode: ${e}`);
@@ -1671,7 +1706,6 @@
       const rows = [];
       if (usable(els.model) && els.model.classList.contains("switch")) rows.push({ id: "model", name: "Model", detail: els.modelName.textContent });
       if (usable(els.effort)) rows.push({ id: "effort", name: "Effort", detail: els.effortName.textContent.replace(/^Effort:?\s*/, "") });
-      if (usable(els.mode)) rows.push({ id: "mode", name: "Next mode", detail: `now ${els.mode.textContent}` });
       return rows;
     }
 
@@ -1810,7 +1844,7 @@
           b.appendChild(keeperEl("span", "conv-pal-name", `/${it.name}`));
           if (it.description) b.appendChild(keeperEl("span", "conv-pal-detail", it.description));
           if (it.source && it.source !== "builtin") b.appendChild(keeperEl("span", "conv-pal-source", it.source));
-        } else if (pal.kind === "model" || pal.kind === "effort" || pal.kind === "more") {
+        } else if (pal.kind === "model" || pal.kind === "effort" || pal.kind === "mode" || pal.kind === "more") {
           b.appendChild(keeperEl("span", "conv-pal-name", it.name));
           b.appendChild(keeperEl("span", "conv-pal-detail", it.detail));
           if (it.current) b.appendChild(keeperEl("span", "conv-pal-source current", "current"));
@@ -1864,11 +1898,14 @@
         convPaletteSet(ctl, null);
         return convEffortSend(ctl, it);
       }
+      if (pal.kind === "mode") {
+        convPaletteSet(ctl, null);
+        return busyButton(ctl.stripEls.mode, () => convModeSend(ctl, it));
+      }
       if (pal.kind === "more") {
         convPaletteSet(ctl, null);
         if (it.id === "model") return convModelClick(ctl);
-        if (it.id === "effort") return convEffortClick(ctl);
-        return busyButton(ctl.stripEls.mode, () => convCycleMode(ctl));
+        return convEffortClick(ctl);
       }
       const insert = pal.kind === "slash" ? `/${it.name}` : atMention(it.rel);
       const r = applyCompletion(ctl.ta.value, pal.token, insert);
@@ -2282,15 +2319,18 @@
         convComposerSync(ctl);
       }
       const cycles = !!caps.mode && !caps.blocked && ctl.mode.canSend && (v.tone === "working" || v.tone === "waiting");
-      els.mode.classList.toggle("hidden", !cycles);
+      const modeName = caps.mode && !caps.blocked ? convModeName(ctl) : "";
+      els.mode.classList.toggle("hidden", !cycles && !modeName);
+      els.mode.disabled = !cycles;
+      els.modeName.textContent = modeLabel(caps.mode, modeName);
+      els.mode.title = (caps.mode && caps.mode.title) || "";
+      els.mode.setAttribute("aria-label", modeName ? `Mode: ${els.modeName.textContent}` : "Mode");
       ctl.canCycle = cycles;
       els.more.classList.toggle("hidden", !convMoreRows(ctl).length);
       if (cycles) {
-        els.mode.textContent = modeLabel(caps.mode, ctl.modeName);
-        els.mode.title = caps.mode.title;
-        // Read when the chip appears and each time the session changes
-        // state: the screen is where the mode is written.
-        if (!ctl.modeAsked) {
+        // Read when the chip appears, each time the session changes state,
+        // and again while the screen has not named one (it may not be drawn).
+        if (!ctl.modeAsked || (!ctl.modeName && now - (ctl.screenAt || 0) >= PANEL_POLL_MS)) {
           ctl.modeAsked = true;
           convPollScreen(ctl).then(() => !ctl.stopped && ctl.modeName && convLiveTick(ctl, Date.now()));
         }

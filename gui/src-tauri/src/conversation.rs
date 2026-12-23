@@ -242,6 +242,59 @@ pub(crate) async fn press(
     Ok(())
 }
 
+/// How long the agent gets to redraw its footer after its mode key.
+const MODE_SETTLE: std::time::Duration = std::time::Duration::from_millis(1500);
+const MODE_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Switch the session to `mode` (a name of its console's `modes`) by pressing
+/// its mode key until the screen names it. Answers the mode it ends in, which
+/// is another one when this session does not offer `mode`. Each press is
+/// `press`'s, so none is made on a question.
+#[tauri::command]
+pub(crate) async fn conversation_mode(
+    state: State<'_, GuiState>,
+    session_id: String,
+    mode: String,
+) -> Result<String, String> {
+    switch_mode(&state, &session_id, &mode).await
+}
+
+/// What `conversation_mode` does, for the phone's route as well.
+pub(crate) async fn switch_mode(
+    state: &GuiState,
+    session_id: &str,
+    want: &str,
+) -> Result<String, String> {
+    let (session, _, _) = listed(state, session_id)?;
+    input::on_pty(&session).map_err(|r| r.message())?;
+    let switch = console(session.agent).mode();
+    let key = match switch {
+        Some(m) if m.modes.iter().any(|c| c.name == want) => m.via.key(),
+        _ => None,
+    }
+    .ok_or_else(|| format!("no key switches this agent to {want}"))?;
+    let now = || async {
+        let (lines, _, _) = crate::watch_screen(session_id.to_string(), None, 0).await?;
+        Ok::<_, String>(console(session.agent).mode_on_screen(&lines))
+    };
+    let mut seen: Vec<String> = now().await?.into_iter().collect();
+    if seen.is_empty() {
+        return Err("The session's screen does not show its mode".into());
+    }
+    while clash::application::agent_console::press_mode_again(&seen, want) {
+        press(state, session_id, key, None).await?;
+        let before = seen[seen.len() - 1].clone();
+        let deadline = std::time::Instant::now() + MODE_SETTLE;
+        let mut landed = before.clone();
+        while landed == before && std::time::Instant::now() < deadline {
+            tokio::time::sleep(MODE_POLL).await;
+            landed = now().await?.unwrap_or(landed);
+        }
+        seen.push(landed);
+    }
+    Ok(seen.pop().unwrap_or_default())
+}
+
 /// How long a dialog gets to take one key before the next is written: it
 /// reads a chunk as one input, so keys written together are not keys.
 const KEY_GAP: std::time::Duration = std::time::Duration::from_millis(120);

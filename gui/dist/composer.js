@@ -388,11 +388,25 @@
   }
 
   /// The effort chip's words: the level the session runs at, else what it is for.
-  /// The mode chip: the mode's name once the screen gave one (`⇧⇥ auto mode`),
-  /// else the key's own label.
+  const modeChoices = (mode) => (mode && Array.isArray(mode.modes) ? mode.modes : []);
+
+  /// The mode chip: the mode's word (`Auto`), its own name when the console
+  /// does not list it, "Mode" while nothing named one.
   function modeLabel(mode, name) {
-    const key = modeKeys(mode);
-    return name ? `${key} ${name}`.trim() : (mode && mode.label) || "";
+    if (!name) return "Mode";
+    const known = modeChoices(mode).find((m) => m.name === name);
+    return known ? known.label : name[0].toUpperCase() + name.slice(1);
+  }
+
+  /// The mode menu's rows: the modes the console goes through, `name` current.
+  function modeRows(mode, name) {
+    return modeChoices(mode).map((m) => ({ value: m.name, name: m.label, detail: m.detail || "", current: m.name === name }));
+  }
+
+  /// What picking `want` in the menu says, once the session is in `now`.
+  function modePicked(mode, want, now) {
+    if (now === want) return `Mode: ${modeLabel(mode, now)}`;
+    return `This session does not offer ${modeLabel(mode, want)}: it is in ${modeLabel(mode, now)}`;
   }
 
   /// The keys of a mode switch, as its label draws them (`⇧⇥`).
@@ -402,9 +416,9 @@
 
   /// What a mode switch says once sent: the mode the screen then names, else
   /// how it left (`outcome`: `conversation_send`'s, for a switch by command).
-  function modeNotice({ was, now, outcome = "" }) {
+  function modeNotice({ mode, was, now, outcome = "" }) {
     if (outcome === "queued" || outcome === "started") return "The mode changes when the session is next idle";
-    return now && now !== was ? `Mode: ${now}` : "Mode switch sent";
+    return now && now !== was ? `Mode: ${modeLabel(mode, now)}` : "Mode switch sent";
   }
 
   function effortLabel(current) {
@@ -1015,6 +1029,8 @@
     effortRows,
     effortLabel,
     modeLabel,
+    modeRows,
+    modePicked,
     modeNotice,
     chordMatches,
     awaitsAnswer,

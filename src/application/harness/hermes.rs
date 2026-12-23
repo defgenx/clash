@@ -5,7 +5,8 @@
 
 use super::{plain_token, Harness, ModelOption, StatusReport};
 use crate::application::agent_console::{
-    status_parts, AgentConsole, EffortSwitch, Interjection, ModeSwitch, ModeVia, ModelSwitch,
+    status_parts, AgentConsole, EffortSwitch, Interjection, ModeChoice, ModeSwitch, ModeVia,
+    ModelSwitch,
 };
 use crate::application::autonomy::{exact, nearest, Autonomy, Mapping};
 use crate::application::remote::DialogShape;
@@ -458,7 +459,19 @@ impl AgentConsole for Hermes {
             via: ModeVia::Command("yolo"),
             chord: "shift+Tab",
             label: "⇧⇥ Mode",
-            title: "Toggle Hermes' YOLO mode (/yolo): every command approved without asking",
+            title: "Hermes' mode (/yolo toggles it)",
+            modes: &[
+                ModeChoice {
+                    name: "asks first",
+                    label: "Asks first",
+                    detail: "Asks before a risky command",
+                },
+                ModeChoice {
+                    name: "YOLO",
+                    label: "YOLO",
+                    detail: "Every command approved without asking",
+                },
+            ],
         })
     }
 

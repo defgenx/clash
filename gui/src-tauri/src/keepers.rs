@@ -355,7 +355,13 @@ pub(crate) fn phone_keepers(app: &tauri::AppHandle) -> serde_json::Value {
             j
         })
         .collect();
-    serde_json::json!({ "settings": settings, "keepers": views })
+    let agents = state.agents();
+    let installed: Vec<&str> = clash::application::harness::ALL
+        .iter()
+        .filter(|kind| agent::bin_available(&agents.bin(**kind)))
+        .map(|kind| kind.as_str())
+        .collect();
+    serde_json::json!({ "settings": settings, "keepers": views, "installed": installed })
 }
 
 pub(crate) fn harness_options(state: &GuiState) -> Vec<harness::HarnessOptions> {

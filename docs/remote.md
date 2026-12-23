@@ -250,8 +250,8 @@ the inbox or the Sessions tab:
   the Conversation routes below. The page's own bars carry the title, the
   status and the switch, so the view's header starts folded: **🔍** on the
   turn rail shows its search, figures and Follow. On a phone-width screen the
-  composer's tools stay on one row, made smaller rather than wrapped: model,
-  effort and mode fold into **…**, *Interject now* and the queue count become
+  composer's tools stay on one row, made smaller rather than wrapped: model
+  and effort fold into **…** (the mode stays in view), *Interject now* and the queue count become
   icons, and the agent chip and the state text go, the header's agent
   badge (*CC*, as in the session list) and the field's placeholder naming it; Stop and Send, one size, never move
   ([docs/gui.md](gui.md) → *A narrow composer*). A message sent while the agent works queues;
@@ -453,10 +453,10 @@ wake, autonomy, today's calls — grouped like the desktop's overview into YOUR
 MOVE, THEIR MOVE and AT REST, and its badge counts the keepers waiting for
 you. A tap opens a keeper's page as a sheet: its wakes with their next times
 and skills, where its work goes, its recent calls, the sessions it started
-and **Open session** for its terminal. With actions on, a keeper can be called
-or paused or held from there (`docs/keepers.md` → *On the phone*).
+and **Open session** for its terminal. With actions on, a keeper is run, asked,
+paused, answered and cleared from there (`docs/keepers.md` → *On the phone*).
 
-Each keeper tile shows its last run's one line and, when results of its runs are waiting for you, an **n need you** badge. The keeper's sheet lists **What it did**: one card per thing the run acted on, with its outcome (done, needs you, failed, in progress), the reason, the PR as a link that opens outside the page (https only), and the session started for it, which opens on the phone. The calls list has an **All / Needs you** filter. A keeper with results waiting for you also has a row in the Inbox, which opens the keeper on that filter. The phone reads all of this from `GET /api/keepers` (`outcomes`) through the desktop's own model (`gui/dist/keepers.js`); it adds no action.
+Each keeper tile shows its last run's one line and, when results of its runs are waiting for you, an **n need you** badge. The keeper's sheet lists **What it did**: one card per thing the run acted on, with its outcome (done, needs you, failed, in progress), the reason, the PR as a link that opens outside the page (https only), and the session started for it, which opens on the phone. The calls list has an **All / Needs you** filter. A keeper with results waiting for you also has a row in the Inbox, which opens the keeper on that filter. The phone reads all of this from `GET /api/keepers` (`outcomes`) through the desktop's own model (`gui/dist/keepers.js`).
 
 The desktop decides, not the page. Every action is one `op` checked against the
 item as the GUI last listed it (`application::remote_workflow::plan`), and a
@@ -1018,7 +1018,7 @@ clash too ([Cloudflare Tunnel](#cloudflare-tunnel)).
   `remote.control` (confirmed too) opens the `input` route, which types any
   text, 16 KB at a time, into shells as well.
 - **The Conversation routes are the desktop's commands.** `turns`, `image`, `say`,
-  `conv-key`, `conv-dialog`, `commands`, `models`, `question` and the queue's list and cancel run the
+  `conv-key`, `conv-mode`, `conv-dialog`, `commands`, `models`, `question` and the queue's list and cancel run the
   same functions as `get_session_turns`, `get_session_image` and the `conversation_*` commands
   (`gui/src-tauri/src/conversation.rs`), through `refuse` first. `say` with
   `when: auto` is the follow-up queue's rule (an idle prompt, nothing
@@ -1102,6 +1102,7 @@ clash too ([Cloudflare Tunnel](#cloudflare-tunnel)).
 | `GET /api/sessions/{id}/turns` | token + actions | `?count=&stamp=&agent=&wait=` → what the desktop's `get_session_turns` answers: `{ turns, total, truncated, stamp, model, caps }`, the transcript flattened into turns (the newest `count`, 30 by default, 300 at most) and `caps`, what the session's agent can do (`blocked` says no message or key can be sent: `foreign` or `stopped`); with `stamp` current, `{ caps }` alone. `wait` (ms, 5000 at most) holds a read whose `stamp` is current until the transcript changes, so the page shows a line as soon as the agent writes it (docs/gui.md → *Live*). `agent` reads one of the session's subagents instead; an id that cannot name a transcript, or a count or a wait that is not a number, is 400 |
 | `POST /api/sessions/{id}/say` | token + actions (`now`: + control) | `{ "text": "…", "when": "auto" }` → `{ outcome, queued }` as the desktop's composer: `outcome` is `sent` (pasted now), `queued` (waits for an idle prompt) or `started` (a stashed session was started, then queued). `when` is `auto` (default; the follow-up queue's rule, so it never lands in a working session) or `now` (interjects into a working session: needs `remote.control`, else 403). Over 16 KB or an unknown `when` is 400; a refusal is 409 with its text, which leads with `empty:`, `prompting:`, `busy:`, `foreign:`, `stopped:` or `queue-full:` |
 | `POST /api/sessions/{id}/conv-key` | token + actions | `{ "key": "esc", "shown": { question, choices } }` → 204: one named key (the `keys` list) from the Conversation view; a digit is pressed only while the question in `shown` is still the one on screen, any other key but the agent's stop key only while none is. Refusals are 409 (`screen-changed:`, `prompting:`, `stop-again:`, `foreign:`, `stopped:`); an unknown key is 400 |
+| `POST /api/sessions/{id}/conv-mode` | token + actions | `{ "mode": "plan mode" }` → the mode it ends in, as a JSON string (`conversation_mode`) |
 | `POST /api/sessions/{id}/conv-dialog` | token + actions | `{ "op": { "kind": "type", "key": "3", "text": "…" }, "shown": { … } }` → 204: an action on the dialog the question card showed, beyond a digit (`conversation_dialog`): `type` (a typed answer, one line), `submit` (a checkbox list's confirming row), `back` / `next` (the dialog's questions). Refused with `screen-changed:` (409) when the screen shows another dialog. |
 | `GET /api/sessions/{id}/commands` | token + actions | `[{ name, description, source }]` (`name` without the slash): the `/` menu of the session's agent (built-ins, skills, custom commands) |
 | `GET /api/sessions/{id}/models` | token + actions | `[{ value, label, detail, group }]`: the models the session's agent can be switched to with its model command (`caps.modelSwitch`); empty where the agent has none |
@@ -1117,10 +1118,15 @@ clash too ([Cloudflare Tunnel](#cloudflare-tunnel)).
 | `POST /api/workflows/{project}/{slug}/decisions/{id}` | token + actions | `{ "answer": "a) …" }` → the item's decisions; empty or over 4000 characters is 400 |
 | `POST /api/workflows/{project}/{slug}/action` | token + actions | one op: `{"op":"launch"}`, `{"op":"approve-plan","launch":true}`, `{"op":"approve-done"}`, `{"op":"request-changes","note":"…","launch":true}`, `{"op":"end-round"}`, `{"op":"check","passes":["diff","drift"],"interactive":false}`, `{"op":"drop-decision","id":"D2"}` → `{}` (`{ session }` when it launched an agent); an unknown op or field is 400, one the stage does not allow is 409 with the reason |
 | `GET /api/workflows/{project}/{slug}/docs/{name}` | token | the text of one of the nine named documents; any other name, or one not written yet, is 404 |
-| `GET /api/keepers` | token | `{ settings, keepers }`: the desktop's keeper list with each keeper's last 10 calls, folders left out |
+| `GET /api/keepers` | token | `{ settings, keepers, installed }`: the desktop's keeper list with each keeper's last 10 calls, folders left out, and the agent CLIs installed there |
 | `POST /api/keepers/{id}/call` | token + actions | `{ "text": "…" }` → 204: a call, as if typed on the desktop; empty, over 4000 characters, keepers off or an unknown keeper is 400 |
 | `POST /api/keepers/{id}/pause` | token + actions | `{ "mode": "full" \| "hold" \| "off" }` → 204: pause it fully, hold its calls, or resume it (`docs/keepers.md` → *Pausing and holding*) |
 | `POST /api/keepers/{id}/clear` | token + actions | `{ "stop": false }` → 204: every waiting call (held or not), every waiting start request and every skipped call removed, and every result that needs you marked done; `"stop": true` also stops the run in progress with its agent's stop key |
+| `POST /api/keepers/{id}/recall` | token + actions | `{ "call": "…" }` → 204: one of its calls, raised again |
+| `POST /api/keepers/{id}/cancel` | token + actions | `{ "call": "…" }` → 204: a call still waiting is dropped |
+| `POST /api/keepers/{id}/settle` | token + actions | `{ "call", "kind", "thing" }` → 204: a result that needs you is marked done |
+| `POST /api/keepers/{id}/rule` | token + actions | `{ "proposal": "…", "accept": true }` → 204: a rule it proposed is accepted or declined |
+| `POST /api/keepers/{id}/continue` | token + actions | `{ "agent": "omp" }` → 204: it goes on with another installed agent; its session stops |
 | `POST /api/keepers/{id}/hook` | none — the signature | a keeper's [webhook](keepers.md#webhook): 202, or 401 (bad signature), 404 (`keepers.webhooks` off, or no such webhook), 409 (already delivered) |
 
 Action routes answer 403 while `remote.actions` is off, 404 for a session or

@@ -117,6 +117,16 @@ const SCENES = {
     await new Promise((r) => setTimeout(r, 300));
     if (!document.querySelector(".conv-palette:not(.hidden) .conv-pal-row")) throw new Error("the effort menu did not stay open");
   },
+  // The mode chip says the session's mode, and its menu lists the others.
+  "mode-menu": async () => {
+    setSessionFace(state.sessions.find((s) => s.is_running && s.source !== "Wild").id, "conv");
+    await new Promise((r) => setTimeout(r, 900));
+    const chip = document.querySelector("button.conv-mode");
+    if (chip.textContent.trim() !== "Auto") throw new Error(`the mode chip says ${chip.textContent}`);
+    chip.click();
+    await new Promise((r) => setTimeout(r, 300));
+    if (!document.querySelector(".conv-palette:not(.hidden) .conv-pal-row")) throw new Error("the mode menu did not stay open");
+  },
   // Files searching a checkout, a hit open in the editor.
   editor: async () => {
     const F = window.HarnessFixtures.files;

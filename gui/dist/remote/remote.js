@@ -3639,13 +3639,13 @@
 
   // ── Keepers: the desktop's tiles and page (keepers.js decides every line)
 
-  let keepers = null; // { url, settings, keepers } of the selected machine
+  let keepers = null; // { url, settings, keepers, installed } of the selected machine
 
   async function pollKeepers() {
     const m = current();
     if (!m) return;
     const r = await call(m, "/api/keepers");
-    if (r.ok && r.body) keepers = { url: m.url, settings: r.body.settings || {}, keepers: Array.isArray(r.body.keepers) ? r.body.keepers : [] };
+    if (r.ok && r.body) keepers = { url: m.url, settings: r.body.settings || {}, keepers: Array.isArray(r.body.keepers) ? r.body.keepers : [], installed: Array.isArray(r.body.installed) ? r.body.installed : [] };
   }
 
   /// The selected machine's keepers ([] until its list arrived).
@@ -3654,12 +3654,38 @@
   /// Open a keeper's sheet from anywhere, on `filter` ("needs": only the
   /// results waiting for you).
   function openKeeper(id, filter) {
-    const v = keeperViews().find((x) => x.keeper.id === id);
-    if (!v || !data) return;
+    if (!data || !keeperViews().some((x) => x.keeper.id === id)) return;
     if (tab !== "keepers") open({ kind: "keepers" });
-    const now = Date.now();
-    keeperSheet(v, keeperCard(v, data.sessions, keepers.settings, now), keepers.settings, now, actionsOn(), filter);
+    keeperSheet(id, filter);
   }
+
+  /// Ask the machine for `op` on keeper `id` (docs/remote.md → *API*), say how
+  /// it went, and repaint the keepers. True when it was done.
+  async function keeperAct(id, op, body, done) {
+    const r = await call(current(), `/api/keepers/${encodeURIComponent(id)}/${op}`, body);
+    flash(r.ok ? done : r.message || r.error);
+    if (!r.ok) return false;
+    await pollKeepers();
+    renderView(false, true);
+    return true;
+  }
+
+  /// A button that runs `run` once at a time.
+  function keeperButton(label, cls, run) {
+    return button(label, cls, async (e) => {
+      const b = e.currentTarget;
+      e.stopPropagation();
+      b.disabled = true;
+      try {
+        await run();
+      } finally {
+        b.disabled = false;
+      }
+    });
+  }
+
+  /// Run it now, as its charter says: a call without a request.
+  const runKeeper = (id, name) => keeperAct(id, "call", { text: "" }, `${name} runs at its next prompt`);
 
   /// "2 need you", as the desktop's tiles and hero say it.
   function needsButton(n, run) {
@@ -3672,7 +3698,8 @@
 
   /// One thing a run acted on, as the desktop draws it (keepers.js
   /// `keeperResultNode`); links leave through the https-only `openOutside`.
-  function keeperResultEl(r) {
+  /// With actions on, one that needs you is answered or marked done here.
+  function keeperResultEl(r, id) {
     const live = r.sessionId && data ? data.sessions.find((x) => x.id === r.sessionId) : null;
     return keeperResultNode(el, r, {
       ring: live ? statusClass(live) : "stashed",
@@ -3680,8 +3707,12 @@
       // Only a session this machine lists can be opened from here.
       openSession: live ? () => open({ kind: "session", id: r.sessionId, from: { kind: "keepers" } }) : null,
       sessionTitle: live ? "Open this session" : "This machine does not list it",
+      answer: actionsOn() ? () => keeperAnswerSheet(id, r) : null,
+      settle: actionsOn() ? () => keeperAct(id, "settle", settleBody(r), "Marked done") : null,
     });
   }
+
+  const settleBody = (r) => ({ call: r.callId, kind: r.kind, thing: r.thing });
 
   function renderKeepers(host) {
     const sh = shell(host, (root) => {
@@ -3695,7 +3726,7 @@
       return;
     }
     const may = actionsOn();
-    paintOpenKeeperRun();
+    paintOpenKeeper();
     if (!changed(sh, "all", keepers, may, data.sessions.filter((s) => s.keeper), minute())) return;
     sh.list.replaceChildren();
     const st = keepers.settings;
@@ -3706,7 +3737,7 @@
       sh.list.append(empty);
       return;
     }
-    if (!may) sh.list.append(el("p", "hint r-side-note", "Calling or pausing a keeper from here needs Settings › Remote access › Allow actions on the desktop."));
+    if (!may) sh.list.append(el("p", "hint r-side-note", "Running a keeper or answering it from here needs Settings › Remote access › Allow actions on the desktop."));
     const now = Date.now();
     for (const sec of keepersOverview(keepers.keepers, data.sessions, st, now).sections) {
       const head = el("div", `section-label move-${sec.move}`, sec.label);
@@ -3732,12 +3763,17 @@
   function keeperTileRemote(v, card, st, now, may, move) {
     const tile = el("div", `keeper-tile move-${move}`);
     if (move === "you") tile.style.setProperty("--heat", String(heatOf(keeperWaitSince(card, data.sessions), now)));
-    tile.onclick = () => keeperSheet(v, card, st, now, may);
+    tile.onclick = () => keeperSheet(card.id);
     const top = el("div", "keeper-tile-top");
     top.append(el("span", `keeper-orb big ${keeperOrb(card.state)}`));
     const name = el("div", "keeper-tile-name");
     name.append(el("span", "keeper-name", card.name), el("span", "keeper-tile-state", card.state.label));
     top.append(name, el("span", "agent-badge", agentBadge(card.agent).short));
+    if (may && st.enabled) {
+      const go = keeperButton("▶ Run", "r-btn sm", () => runKeeper(card.id, card.name));
+      go.setAttribute("aria-label", `Run ${card.name} now`);
+      top.append(go);
+    }
     const facts = el("div", "keeper-tile-facts");
     const nw = nextWake(v, now);
     facts.append(el("span", null, nw ? `next ${nw}` : card.wakes.some((w) => w.enabled) ? "waits for a signal" : "only when called"), el("span", "keeper-pill", autonomyLevel(v.keeper).label));
@@ -3753,7 +3789,7 @@
     }
     if (card.needs.length) {
       const needs = el("div", "r-keeper-needs");
-      needs.append(needsButton(card.needs.length, () => keeperSheet(v, card, st, now, may, "needs")));
+      needs.append(needsButton(card.needs.length, () => keeperSheet(card.id, "needs")));
       tile.append(needs);
     }
     tile.append(facts, keeperMeterRemote(usage(v, st)));
@@ -3761,22 +3797,60 @@
     return tile;
   }
 
-  /// The run panel of the keeper sheet that is open, repainted on every
-  /// poll so a working keeper's steps follow on the phone too. The desktop's
-  /// run panel, read-only: the same model (keeperRunView) and classes.
-  let keeperRunOpen = null; // { id, box }
+  /// The keeper sheet that is open, repainted on every poll: its run panel as
+  /// the keeper works, the rest when something it shows changed.
+  let keeperOpen = null; // { id, host, pick, sig, run }
 
-  function paintOpenKeeperRun() {
-    if (!keeperRunOpen || !keeperRunOpen.box.isConnected || !keepers || !data) return;
-    const v = keepers.keepers.find((x) => x.keeper.id === keeperRunOpen.id);
-    if (v) paintKeeperRunRemote(keeperRunOpen.box, v);
+  function paintOpenKeeper() {
+    if (!keeperOpen || !data) return;
+    const v = keeperViews().find((x) => x.keeper.id === keeperOpen.id);
+    if (!v) return closeSheet();
+    const sig = keeperSheetSig(v);
+    // A button waiting for its second tap is not taken from under the finger.
+    if (sig !== keeperOpen.sig && !keeperOpen.host.querySelector(".armed")) {
+      const at = keeperOpen.host.scrollTop;
+      keeperOpen.sig = sig;
+      fillKeeperSheet(v);
+      keeperOpen.host.scrollTop = at;
+    }
+    paintKeeperRunRemote(keeperOpen.run, v);
   }
+
+  /// What the sheet shows beside the run panel. A run at work changes its
+  /// line at every step, which only the run panel draws.
+  function keeperSheetSig(v) {
+    const now = Date.now();
+    const card = keeperCard(v, data.sessions, keepers.settings, now);
+    const fv = keeperFeedView(v, keeperRow(data.sessions, card.id), now, keeperOpen.pick);
+    return JSON.stringify([
+      v.keeper,
+      card.state,
+      card.pending,
+      card.needs,
+      card.wakes,
+      v.callsToday,
+      v.next,
+      keeperClearPlan(v, keeperRow(data.sessions, card.id)).choices,
+      fv.counts,
+      fv.rows.map((c) => ({ ...c, run: c.run && [c.run.status, c.run.status === "working" ? "" : c.run.line] })),
+      ruleProposals(v, now),
+      keeperProposals(data.workflows, card.id).map((it) => [it.slug, it.meta.status, it.meta.title]),
+      keeperStartedRows(data.sessions, card.id).map((s) => [s.id, s.status, displayName(s)]),
+      keeperLimitOf(card),
+      keepers.settings,
+      keepers.installed,
+      actionsOn(),
+    ]);
+  }
+
+  /// The usage limit its run stopped on, while it holds.
+  const keeperLimitOf = (card) => (card.rowId ? usageLimit(data.sessions.find((s) => s.id === card.rowId)) : null);
 
   function paintKeeperRunRemote(box, v) {
     const row = keeperRow(data.sessions, v.keeper.id);
     const run = keeperLatestRun(v);
     const rv = run ? keeperRunView(run, row, v.calls, Date.now(), keeperOutcomeOf(v, run)) : null;
-    const sig = JSON.stringify(rv);
+    const sig = JSON.stringify([rv, actionsOn()]);
     if (box._sig === sig) return;
     box._sig = sig;
     box.className = `keeper-run ${rv ? rv.status : "none"}`;
@@ -3787,6 +3861,8 @@
     }
     const head = el("div", "keeper-run-head");
     head.append(el("span", `keeper-run-badge ${rv.status}`, `${rv.glyph} ${rv.label}`), el("span", "keeper-run-title", rv.status === "working" ? "Now" : "Latest run"), el("span", "keeper-run-when", rv.when));
+    if ((rv.status === "failed" || rv.status === "stopped") && rv.callId && actionsOn())
+      head.append(keeperButton("↻ Run again", "r-btn sm", () => keeperAct(v.keeper.id, "recall", { call: rv.callId }, `${v.keeper.name} called again`)));
     box.append(head);
     const asked = el("div", "keeper-run-asked");
     asked.append(el("span", "keeper-run-k", `Woken by ${rv.woke}`), el("span", "keeper-run-q", rv.asked));
@@ -3809,7 +3885,7 @@
       // No report written for this run: these come from its commands.
       if (!rv.reported) sub.append(el("span", "keeper-results-from", "read from its commands"));
       res.append(sub);
-      for (const r of rv.results) res.append(keeperResultEl(r));
+      for (const r of rv.results) res.append(keeperResultEl(r, v.keeper.id));
       box.append(res);
     }
     const steps = el("ol", "keeper-steps");
@@ -3832,171 +3908,261 @@
     if (rv.started.length) box.append(el("div", "keeper-run-sub", `STARTED · ${rv.started.join(", ")}`));
   }
 
-  /// A keeper's page, as a sheet: what wakes it, where its work goes, its calls.
-  function keeperSheet(v, card, st, now, may, filter) {
-    openSheet((host) => {
-      sheetHead(host, card.name);
-      const page = el("div", "keeper-page r-keeper-page");
-      const hero = el("div", `keeper-hero ${keeperOrb(card.state)}`);
-      hero.append(el("span", `keeper-orb huge ${keeperOrb(card.state)}`));
-      const main = el("div", "keeper-hero-main");
-      const line = el("div", "keeper-hero-line");
-      line.append(el("span", `wf-chip ${card.state.cls}`, card.state.label), el("span", "agent-badge", agentBadge(card.agent).short));
-      const level = autonomyLevel(v.keeper);
-      line.append(el("span", "keeper-pill", `${level.label}${v.keeper.model ? ` · ${v.keeper.model}` : ""}`));
-      main.append(line);
-      if (card.about) main.append(el("p", "keeper-hero-about", card.about));
-      main.append(el("div", "hint", level.detail), keeperMeterRemote(usage(v, st)));
-      hero.append(main);
-      if (card.needs.length) line.append(needsButton(card.needs.length, () => showNeeds()));
-      page.append(hero);
-      const runBox = el("section", "keeper-run");
-      page.append(runBox);
-      keeperRunOpen = { id: card.id, box: runBox };
-      paintKeeperRunRemote(runBox, v);
+  /// A keeper's page, as a sheet: what you can ask of it, its run, what waits
+  /// for you, what wakes it, where its work goes, its calls.
+  function keeperSheet(id, filter) {
+    openSheet(
+      (host) => {
+        keeperOpen = { id, host, pick: filter === "needs" ? "needs" : "all", sig: "", run: null };
+        paintOpenKeeper();
+        host.scrollTop = 0;
+        if (filter === "needs") showKeeperNeeds(false);
+      },
+      () => (keeperOpen = null)
+    );
+  }
 
-      const wiring = keeperWiring(v, st, keeperProposals(data ? data.workflows : [], card.id));
-      const soonest = {};
-      for (const lane of timelineLanes(v, now, 24 * 8)) soonest[lane.wake] = lane.marks[0].label;
-      const col = (title, chips) => {
-        const box = el("div", "keeper-feed");
-        const head = el("div", "keeper-section-head");
-        head.append(el("span", null, title));
-        box.append(head);
-        for (const c of chips) {
-          const chip = el("div", "keeper-wire-chip" + (c.on ? "" : " off") + (c.fixed ? " fixed" : ""));
-          chip.append(el("span", "keeper-wire-glyph", c.glyph), el("span", "keeper-wire-text", c.text));
-          if (c.skill) chip.append(el("span", "keeper-wire-skill", c.skill));
-          if (c.extra) chip.append(el("span", "hint", c.extra));
-          box.append(chip);
-        }
-        return box;
-      };
-      page.append(
-        col(
-          "WAKES IT",
-          wiring.triggers.map((t) => ({ ...t, extra: t.on ? soonest[t.id] || "" : "off" }))
-        ),
-        col("ITS WORK GOES", wiring.outputs)
-      );
+  function showKeeperNeeds(smooth = true) {
+    keeperOpen.pick = "needs";
+    paintOpenKeeper();
+    const feed = keeperOpen.host.querySelector(".r-keeper-calls");
+    requestAnimationFrame(() => feed.scrollIntoView({ block: "start", behavior: smooth ? "smooth" : "auto" }));
+  }
 
-      const feed = el("div", "keeper-feed");
-      page.append(feed);
-      const krow = keeperRow(data ? data.sessions : [], card.id);
-      const latest = keeperLatestRun(v);
-      // All / Needs you: the desktop's filter over the same model.
-      const paintFeed = (pick) => {
-        const fv = keeperFeedView(v, krow, now, pick);
-        feed.replaceChildren();
-        const head = el("div", "keeper-section-head");
-        head.append(el("span", null, "CALLS"));
-        if (fv.counts.needs) {
-          const seg = el("div", "keeper-feed-filter");
-          for (const [id, label] of [
-            ["all", `All ${fv.counts.all}`],
-            ["needs", `Needs you ${fv.counts.needs}`],
-          ])
-            seg.append(button(label, fv.filter === id ? "on" : "", () => paintFeed(id)));
-          head.append(seg);
-        } else head.append(el("span", "hint", card.pending ? `${card.pending} waiting to be delivered` : card.today));
-        feed.append(head);
-        if (!fv.rows.length) feed.append(el("p", "hint", "No calls yet. Each call lands here with what its run did."));
-        for (const c of fv.rows) {
-          const row = el("div", `keeper-call ${c.state}`);
-          const body = el("div", "keeper-call-body");
-          body.append(el("span", "keeper-call-text", `${c.text}${c.note ? ` — ${c.note}` : ""}`));
-          if (c.reply) body.append(el("span", `keeper-reply${c.replyFailed ? " failed" : ""}`, c.reply));
-          if (c.run) body.append(el("span", `keeper-call-run ${c.run.status}`, `${c.run.glyph} ${c.run.status === "working" || !c.run.line ? c.run.label : c.run.line}`));
-          else if (c.line) body.append(el("span", "keeper-call-run finished", `✓ ${c.line}`));
-          // The latest run's results are the run panel's, just above.
-          row.append(el("span", "keeper-call-glyph", c.glyph), body, el("span", "hint", c.when));
-          if (c.results.length && (fv.filter === "needs" || !latest || c.id !== latest.callId)) {
-            const res = el("div", "keeper-results r-call-results");
-            for (const r of c.results) res.append(keeperResultEl(r));
-            row.append(res);
-          }
-          feed.append(row);
-        }
-      };
-      const showNeeds = () => {
-        paintFeed("needs");
-        requestAnimationFrame(() => feed.scrollIntoView({ block: "start", behavior: "smooth" }));
-      };
-      filter === "needs" ? showNeeds() : paintFeed("all");
-      const started = data ? keeperStartedRows(data.sessions, card.id) : [];
-      if (started.length) {
-        const box = el("div", "keeper-feed");
-        const sh = el("div", "keeper-section-head");
-        sh.append(el("span", null, "SESSIONS IT STARTED"), el("span", "hint", String(started.length)));
-        box.append(sh);
-        for (const s of started) box.append(sessionRow(s));
-        page.append(box);
-      }
-      host.append(page);
-
-      const acts = el("div", "r-acts r-keeper-acts");
-      // Its terminal: what it did, live — read-only unless control is on.
-      if (card.rowId) acts.append(button("Open session", "r-btn", () => open({ kind: "session", id: card.rowId, from: { kind: "keepers" } })));
-      if (may) {
-        acts.append(
-          button("▶ Call…", "r-btn primary", () => keeperCallSheet(card)),
-          ...keeperPauseActions(v.keeper).map((p) =>
-            button(p.label, "r-btn", async (e) => {
-              const b = e.currentTarget;
-              b.disabled = true;
-              const r = await call(current(), `/api/keepers/${encodeURIComponent(card.id)}/pause`, { mode: p.mode });
-              b.disabled = false;
-              flash(r.ok ? p.done : r.message || r.error);
-              if (!r.ok) return;
-              closeSheet();
-              await pollKeepers();
-              renderView(false, true);
-            })
+  /// What the user can do with a keeper now, its most used first.
+  function keeperActions(v, card) {
+    const st = keepers.settings;
+    const box = el("div", "r-keeper-acts");
+    const session = (wide) => button("Open session", `r-btn${wide ? " wide" : ""}`, () => open({ kind: "session", id: card.rowId, from: { kind: "keepers" } }));
+    if (!actionsOn()) {
+      if (card.rowId) box.append(session(true));
+      box.append(el("p", "hint", "To run it or answer it from here, turn on Settings › Remote access › Allow actions on the desktop."));
+      return box;
+    }
+    const limit = keeperLimitOf(card);
+    if (limit) {
+      box.append(el("p", "hint", `Stopped on its usage limit: ${limit.message}`));
+      for (const agent of keepers.installed.filter((a) => a !== card.agent))
+        box.append(
+          twoTap(`Continue on ${agentLabel(agent)}`, "r-btn primary wide", "Tap again: its session stops", () =>
+            keeperAct(card.id, "continue", { agent }, `${card.name} goes on with ${agentLabel(agent)}`)
           )
         );
-        // Everything waiting: calls, start requests, results that need you — and its run, when one is going.
-        const plan = keeperClearPlan(v, data ? keeperRow(data.sessions, card.id) : null);
-        for (const c of plan.choices)
-          acts.append(
-            twoTap(c.label, c.danger ? "r-btn danger" : "r-btn", "Tap again to confirm", async () => {
-              const stop = c.value === "stop";
-              const r = await call(current(), `/api/keepers/${encodeURIComponent(card.id)}/clear`, { stop });
-              flash(r.ok ? keeperClearedLine({ cleared: plan.calls, starts: plan.starts, results: plan.results, skipped: plan.skipped, stopped: stop && plan.running }) : r.message || r.error);
-              if (!r.ok) return;
-              closeSheet();
-              await pollKeepers();
-              renderView(false, true);
-            })
-          );
+    }
+    const run = keeperButton("▶ Run now", limit ? "r-btn" : "r-btn primary", () => runKeeper(card.id, card.name));
+    const ask = button("Ask it…", "r-btn", () => keeperCallSheet(card));
+    run.disabled = ask.disabled = !st.enabled;
+    if (!st.enabled) box.append(el("p", "hint", "Keepers are off on this machine: turn them on there to run one."));
+    box.append(run, ask);
+    const pauses = keeperPauseActions(v.keeper);
+    for (const p of pauses) box.append(keeperButton(p.label, "r-btn", () => keeperAct(card.id, "pause", { mode: p.mode }, p.done)));
+    // Alone on its row, it takes the row.
+    if (card.rowId) box.append(session(pauses.length % 2 === 0));
+    // Everything waiting: calls, start requests, results that need you — and its run, when one is going.
+    const plan = keeperClearPlan(v, keeperRow(data.sessions, card.id));
+    for (const c of plan.choices) {
+      const stop = c.value === "stop";
+      const done = keeperClearedLine({ cleared: plan.calls, starts: plan.starts, results: plan.results, skipped: plan.skipped, stopped: stop && plan.running });
+      box.append(twoTap(c.label, `r-btn wide${c.danger ? " danger" : ""}`, "Tap again to confirm", () => keeperAct(card.id, "clear", { stop }, done)));
+    }
+    return box;
+  }
+
+  /// Standing rules it proposed for its charter, each answered here.
+  function keeperRulesEl(v, card, now) {
+    const list = ruleProposals(v, now);
+    if (!list.length) return null;
+    const box = el("section", "keeper-rules");
+    const head = el("div", "keeper-section-head");
+    head.append(el("span", null, "PROPOSED RULES"), el("span", "hint", `${list.length} waiting for you`));
+    box.append(head);
+    for (const p of list) {
+      const row = el("div", "keeper-rule");
+      const words = el("div", "keeper-rule-words");
+      words.append(el("div", "keeper-rule-text", p.text), el("div", "hint", [p.why && `Why: ${p.why}`, p.when].filter(Boolean).join(" · ")));
+      row.append(words);
+      if (actionsOn()) {
+        const answer = (label, cls, accept, done) => keeperButton(label, cls, () => keeperAct(card.id, "rule", { proposal: p.id, accept }, done));
+        const tools = el("div", "keeper-rule-tools");
+        tools.append(answer("Decline", "r-btn sm", false, "Rule declined"), answer("Accept", "r-btn sm primary", true, "Rule accepted — it is in the charter"));
+        row.append(tools);
       }
-      if (acts.children.length) host.append(acts);
+      box.append(row);
+    }
+    return box;
+  }
+
+  function fillKeeperSheet(v) {
+    const now = Date.now();
+    const st = keepers.settings;
+    const card = keeperCard(v, data.sessions, st, now);
+    const host = keeperOpen.host;
+    host.replaceChildren(el("div", "r-grab"));
+    sheetHead(host, card.name);
+    const page = el("div", "keeper-page r-keeper-page");
+    const hero = el("div", `keeper-hero ${keeperOrb(card.state)}`);
+    hero.append(el("span", `keeper-orb huge ${keeperOrb(card.state)}`));
+    const main = el("div", "keeper-hero-main");
+    const line = el("div", "keeper-hero-line");
+    line.append(el("span", `wf-chip ${card.state.cls}`, card.state.label), el("span", "agent-badge", agentBadge(card.agent).short));
+    const level = autonomyLevel(v.keeper);
+    line.append(el("span", "keeper-pill", `${level.label}${v.keeper.model ? ` · ${v.keeper.model}` : ""}`));
+    main.append(line);
+    if (card.about) main.append(el("p", "keeper-hero-about", card.about));
+    main.append(el("div", "hint", level.detail), keeperMeterRemote(usage(v, st)));
+    hero.append(main);
+    if (card.needs.length) line.append(needsButton(card.needs.length, () => showKeeperNeeds()));
+    page.append(hero, keeperActions(v, card));
+    const rules = keeperRulesEl(v, card, now);
+    if (rules) page.append(rules);
+    const runBox = el("section", "keeper-run");
+    page.append(runBox);
+    keeperOpen.run = runBox;
+
+    const proposals = keeperProposals(data.workflows, card.id);
+    const wiring = keeperWiring(v, st, proposals);
+    const soonest = {};
+    for (const lane of timelineLanes(v, now, 24 * 8)) soonest[lane.wake] = lane.marks[0].label;
+    const col = (title, chips) => {
+      const box = el("div", "keeper-feed");
+      const head = el("div", "keeper-section-head");
+      head.append(el("span", null, title));
+      box.append(head);
+      for (const c of chips) {
+        const chip = el("div", "keeper-wire-chip" + (c.on ? "" : " off") + (c.fixed ? " fixed" : ""));
+        chip.append(el("span", "keeper-wire-glyph", c.glyph), el("span", "keeper-wire-text", c.text));
+        if (c.skill) chip.append(el("span", "keeper-wire-skill", c.skill));
+        if (c.extra) chip.append(el("span", "hint", c.extra));
+        box.append(chip);
+      }
+      return box;
+    };
+    page.append(
+      col(
+        "WAKES IT",
+        wiring.triggers.map((t) => ({ ...t, extra: t.on ? soonest[t.id] || "" : "off" }))
+      ),
+      col("ITS WORK GOES", wiring.outputs)
+    );
+
+    if (proposals.length) {
+      const box = el("div", "keeper-feed");
+      const head = el("div", "keeper-section-head");
+      head.append(el("span", null, "SUGGESTED WORK"), el("span", "hint", String(proposals.length)));
+      box.append(head);
+      for (const it of proposals) {
+        const row = el("div", "keeper-proposal");
+        row.append(
+          el("span", "keeper-proposal-title", it.meta.title || it.slug),
+          el("span", `wf-chip wf-${it.meta.status}`, it.meta.status),
+          button("Open", "r-btn sm", () => open({ kind: "item", key: `${it.project}/${it.slug}` }))
+        );
+        box.append(row);
+      }
+      page.append(box);
+    }
+
+    const feed = el("div", "keeper-feed r-keeper-calls");
+    page.append(feed);
+    const krow = keeperRow(data.sessions, card.id);
+    const latest = keeperLatestRun(v);
+    // All / Needs you: the desktop's filter over the same model.
+    const paintFeed = () => {
+      const fv = keeperFeedView(v, krow, now, keeperOpen.pick);
+      feed.replaceChildren();
+      const head = el("div", "keeper-section-head");
+      head.append(el("span", null, "CALLS"));
+      if (fv.counts.needs) {
+        const seg = el("div", "keeper-feed-filter");
+        for (const [id, label] of [
+          ["all", `All ${fv.counts.all}`],
+          ["needs", `Needs you ${fv.counts.needs}`],
+        ])
+          seg.append(button(label, fv.filter === id ? "on" : "", () => {
+            keeperOpen.pick = id;
+            paintFeed();
+          }));
+        head.append(seg);
+      } else head.append(el("span", "hint", card.pending ? `${card.pending} waiting to be delivered` : card.today));
+      feed.append(head);
+      if (!fv.rows.length) feed.append(el("p", "hint", "No calls yet. Each call lands here with what its run did."));
+      for (const c of fv.rows) {
+        const row = el("div", `keeper-call ${c.state}`);
+        const body = el("div", "keeper-call-body");
+        body.append(el("span", "keeper-call-text", `${c.text}${c.note ? ` — ${c.note}` : ""}`));
+        if (c.reply) body.append(el("span", `keeper-reply${c.replyFailed ? " failed" : ""}`, c.reply));
+        if (c.run) body.append(el("span", `keeper-call-run ${c.run.status}`, `${c.run.glyph} ${c.run.status === "working" || !c.run.line ? c.run.label : c.run.line}`));
+        else if (c.line) body.append(el("span", "keeper-call-run finished", `✓ ${c.line}`));
+        // The latest run's results are the run panel's, just above.
+        row.append(el("span", "keeper-call-glyph", c.glyph), body, el("span", "hint", c.when));
+        if (c.cancellable && actionsOn()) {
+          const x = keeperButton("✕", "icon-btn", () => keeperAct(card.id, "cancel", { call: c.id }, "Call cancelled"));
+          x.setAttribute("aria-label", "Cancel this call");
+          row.append(x);
+        }
+        if (c.results.length && (fv.filter === "needs" || !latest || c.id !== latest.callId)) {
+          const res = el("div", "keeper-results r-call-results");
+          for (const r of c.results) res.append(keeperResultEl(r, card.id));
+          row.append(res);
+        }
+        feed.append(row);
+      }
+    };
+    paintFeed();
+    const started = keeperStartedRows(data.sessions, card.id);
+    if (started.length) {
+      const box = el("div", "keeper-feed");
+      const sh = el("div", "keeper-section-head");
+      sh.append(el("span", null, "SESSIONS IT STARTED"), el("span", "hint", String(started.length)));
+      box.append(sh);
+      for (const s of started) box.append(sessionRow(s));
+      page.append(box);
+    }
+    host.append(page);
+  }
+
+  /// A sheet with one text to write to a keeper; `send(text)` answers whether
+  /// it went, and the keeper's page comes back once it did.
+  function keeperTextSheet(id, { title, sub, placeholder, label, needsText, send }) {
+    openSheet((host) => {
+      sheetHead(host, title, sub);
+      const ta = el("textarea", "r-ta");
+      ta.maxLength = 4000;
+      ta.placeholder = placeholder;
+      const go = keeperButton(label, "r-btn primary wide", async () => {
+        if (await send(ta.value.trim())) keeperSheet(id);
+      });
+      const ready = () => (go.disabled = needsText && !ta.value.trim());
+      ta.oninput = ready;
+      ready();
+      host.append(ta, go);
+      setTimeout(() => ta.focus(), 320);
     });
   }
 
-  function keeperCallSheet(card) {
-    openSheet((host) => {
-      sheetHead(host, `Call ${card.name}`, "Delivered at its next prompt, after your queued follow-ups — it wakes if it sleeps.");
-      const ta = el("textarea", "r-ta");
-      ta.maxLength = 4000;
-      ta.placeholder = "What should it look at? Empty runs it as its charter says.";
-      const err = el("p", "r-error hidden");
-      const send = button("Call it", "r-btn primary wide", async () => {
-        const text = ta.value.trim();
-        send.disabled = true;
-        const r = await call(current(), `/api/keepers/${encodeURIComponent(card.id)}/call`, { text });
-        send.disabled = false;
-        if (!r.ok) {
-          err.textContent = r.message || r.error;
-          err.classList.remove("hidden");
-          return;
-        }
-        closeSheet();
-        flash("Called");
-        await pollKeepers();
-        renderView(false, true);
-      });
-      host.append(ta, err, send);
-      setTimeout(() => ta.focus(), 320);
+  const keeperCallSheet = (card) =>
+    keeperTextSheet(card.id, {
+      title: `Ask ${card.name}`,
+      sub: "Delivered at its next prompt, after your queued follow-ups — it wakes if it sleeps.",
+      placeholder: "What should it do? Empty runs it as its charter says.",
+      label: "Send",
+      send: (text) => (text ? keeperAct(card.id, "call", { text }, `${card.name} will get it at its next prompt`) : runKeeper(card.id, card.name)),
+    });
+
+  /// Answer a result that needs you: your words go to the keeper as a call
+  /// naming the result, which is then marked handled.
+  function keeperAnswerSheet(id, r) {
+    const v = keeperViews().find((x) => x.keeper.id === id);
+    if (!v) return;
+    keeperTextSheet(id, {
+      title: `Answer ${v.keeper.name}`,
+      sub: [`${r.did} ${r.thing}`.trim(), r.summary].filter(Boolean).join(" — "),
+      placeholder: "What should it do?",
+      label: "Send",
+      needsText: true,
+      send: async (text) =>
+        (await keeperAct(id, "call", { text: keeperAnswerText(r, text) }, `${v.keeper.name} will get it at its next prompt`)) &&
+        (await keeperAct(id, "settle", settleBody(r), `${v.keeper.name} will get it at its next prompt`)),
     });
   }
 

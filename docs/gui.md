@@ -1318,8 +1318,8 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   CLI says which levels a model takes (Claude Code does), only those are
   offered (`effortRows`), and a model without the setting says so in a toast.
 - **A narrow composer.** The toolbar stays one row at any width. Under 720 px
-  the model, effort and mode chips fold into **…**, a menu whose rows open the
-  same menus or cycle the mode (`convMoreRows`: only what is usable now), and
+  the model and effort chips fold into **…**, a menu whose rows open the same
+  menus (`convMoreRows`: only what is usable now); the mode chip stays; and
   long labels become their icon: *Interject now* is ⚡, *2 queued* a clock
   and 2, each keeping its label as its name. On a phone width the state text
   goes too, its dot staying, and the agent chip, which only says which agent
@@ -1401,11 +1401,17 @@ inside the text cannot end the paste.
 - **`conversation_screen(sessionId)`** reads the numbered question on the
   screen (`screen_prompt`) once, with the screen's fingerprint and the agent's
   `mode` as its screen names it (`AgentConsole::mode_on_screen`: Claude Code's
-  footer, `⏵⏵ auto mode on (shift+tab to cycle)`, or `default` when it shows
-  `? for shortcuts`; OMP's status line, `🗺 Plan` or `🗺 Plan ⏸`; Hermes'
-  status bar, `⚠ YOLO` or not). The composer's mode chip shows that name
-  (`⇧⇥ auto mode`), read when the chip appears, when the session changes
-  state and after each switch, which also says where the mode landed. The
+  footer, `⏵⏵ auto mode on` or `⏸ manual mode on`, whose `(shift+tab to cycle)`
+  is missing in manual mode and on a narrow screen; OMP's status line, `🗺 Plan` or `🗺 Plan ⏸`; Hermes'
+  status bar, `⚠ YOLO` or not). The composer's **mode chip** always shows it
+  (`Auto`, `Manual`, `Plan`…), at every width: read when the chip appears, when
+  the session changes state, after each switch, and again every two seconds
+  while the screen names none. Until then, and for a session that is not
+  running, it is the mode the transcript last recorded (`latest_mode`; Claude
+  Code only). A click lists the agent's modes (`ModeSwitch.modes`) and
+  `conversation_mode(sessionId, mode)` goes to the one picked: it presses the
+  mode key until the screen names it, and says so when a full turn did not
+  offer it (`press_mode_again`). The
   agent's own keys switch it from the field while the chip is shown (the
   hints under the field name them); a switch by command on a working session
   waits in the prompt queue, and the toast says so. The frontend

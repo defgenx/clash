@@ -614,7 +614,15 @@
   // What Claude Code's console can do (`AgentConsole`, serialized), as a turns read reports it.
   const caps = {
     label: "Claude Code", interject: true, interjectVia: "enter", stopKey: "esc", stopGuardMs: 0, blocked: null,
-    mode: { key: "shift-tab", label: "⇧⇥ Mode", chord: "" },
+    mode: {
+      key: "shift-tab", label: "⇧⇥ Mode", chord: "shift+Tab", title: "Claude Code's mode (Shift+Tab cycles it)",
+      modes: [
+        { name: "manual mode", label: "Manual", detail: "Asks before it edits or runs a command" },
+        { name: "accept edits", label: "Accept edits", detail: "Edits files without asking" },
+        { name: "plan mode", label: "Plan", detail: "Plans before it changes anything" },
+        { name: "auto mode", label: "Auto", detail: "Acts alone; risky actions are checked first" },
+      ],
+    },
     modelSwitch: { command: "model" },
     effortSwitch: { command: "effort", levels: ["low", "medium", "high", "xhigh", "max", "auto"] },
   };

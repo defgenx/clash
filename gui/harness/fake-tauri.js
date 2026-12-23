@@ -44,7 +44,7 @@
       const h = F.harness.find((x) => x.agent === ((s && s.agent) || "claude"));
       return h.models.filter((m) => m.value);
     },
-    conversation_screen: ({ sessionId }) => ({ prompt: F.screens[sessionId] || null, lines: [] }),
+    conversation_screen: ({ sessionId }) => ({ prompt: F.screens[sessionId] || null, mode: "auto mode", lines: [] }),
     get_session_turns: ({ sessionId }) => {
       const turns = F.conversations[sessionId];
       if (turns) return { stamp: "harness", turns, total: turns.length, truncated: false, caps: F.caps, model: "claude-opus-5-6", modelName: "Opus 5.6", effort: "high" };

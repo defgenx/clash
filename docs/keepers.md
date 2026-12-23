@@ -1337,10 +1337,23 @@ and skill), where its work goes, its calls with how each run went, the
 sessions it started, and **Open session** for its terminal. Each keeper
 it serves carries its newest eight outcomes (`outcomes`, see
 [What a run did](#what-a-run-did)). A keeper's session and the sessions it started are not listed under
-UNASSIGNED on the phone either. With `remote.actions` on, the sheet can also
-call the keeper, pause it or hold its calls, and clear what is waiting (stopping its run in
-progress too, with two taps). Nothing else about a keeper can be changed from
-the phone.
+UNASSIGNED on the phone either. The sheet follows the keeper while it is open.
+
+With `remote.actions` on, the phone runs a keeper and acts on what it did, each
+through the desktop's own command (routes: [remote.md](remote.md) → *API*):
+
+- **▶ Run** on a tile, **▶ Run now** in its sheet: a call without a request, run
+  as its charter says. **Ask it…** calls it with one.
+- **↻ Run again** on a run that failed or was stopped.
+- **Answer…** and **Done** on a result that needs you, **Accept** and
+  **Decline** on a rule it proposed.
+- **Hold calls**, **Pause**, **Resume**; **✕** on a waiting call; **Clear…**
+  what is waiting, stopping its run in progress too (two taps).
+- **Continue on …** each other installed agent, when its run stopped on a usage
+  limit (two taps: its session stops).
+
+Its settings, charter and notebook are changed on the desktop, where it is also
+created and removed.
 
 ## Sleep
 

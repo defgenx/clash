@@ -335,6 +335,7 @@ pub fn settle_result(
     thing: &str,
 ) -> Result<(), String> {
     store::checked_id(id)?;
+    store::load(root, id).ok_or("That keeper no longer exists")?;
     let key = report::settle_key(call, kind, thing);
     store::update_private(root, id, |pv| {
         pv.settled.retain(|k| k != &key);

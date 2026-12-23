@@ -2659,18 +2659,15 @@ textarea.conv-input:disabled { cursor: not-allowed; opacity: 0.6; }
 /* A squeezed chip keeps a few letters and its "…", never an empty pill. */
 .conv-toolbar > .conv-chip.model, .conv-toolbar > .conv-chip.effort, .conv-toolbar > button.conv-mode { min-width: 52px; }
 .conv-chip-label, .conv-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.conv-toolbar > button.conv-mode { display: inline-block; overflow: hidden; text-overflow: ellipsis; }
 .conv-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--fg) 7%, transparent); color: var(--fg); font: inherit; font-size: 11.5px; white-space: nowrap; }
 .conv-chip.model, .conv-chip.effort, .conv-chip.queued { color: var(--fg-dim); }
 .conv-chip-caret { display: none; opacity: 0.7; }
 .conv-chip-caret svg { display: block; transform: rotate(90deg); }
-button.conv-chip.model, button.conv-chip.effort { cursor: default; }
-button.conv-chip.model.switch:not(:disabled), button.conv-chip.effort:not(:disabled) { cursor: pointer; transition: background 0.12s, color 0.12s; }
-button.conv-chip.model.switch:not(:disabled) .conv-chip-caret, button.conv-chip.effort:not(:disabled) .conv-chip-caret { display: inline-flex; }
-button.conv-chip.model.switch:not(:disabled):hover, button.conv-chip.effort:not(:disabled):hover { background: color-mix(in srgb, var(--fg) 14%, transparent); color: var(--fg); }
+button.conv-chip.model, button.conv-chip.effort, button.conv-mode { cursor: default; }
+button.conv-chip.model.switch:not(:disabled), button.conv-chip.effort:not(:disabled), button.conv-mode:not(:disabled) { cursor: pointer; transition: background 0.12s, color 0.12s; }
+button.conv-chip.model.switch:not(:disabled) .conv-chip-caret, button.conv-chip.effort:not(:disabled) .conv-chip-caret, button.conv-mode:not(:disabled) .conv-chip-caret { display: inline-flex; }
+button.conv-chip.model.switch:not(:disabled):hover, button.conv-chip.effort:not(:disabled):hover, button.conv-mode:not(:disabled):hover { background: color-mix(in srgb, var(--fg) 14%, transparent); color: var(--fg); }
 button.conv-chip.model:focus-visible, button.conv-chip.effort:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 50%, transparent); }
-button.conv-mode { cursor: pointer; transition: background 0.12s; }
-button.conv-mode:hover { background: color-mix(in srgb, var(--fg) 14%, transparent); }
 button.conv-mode:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 50%, transparent); }
 .conv-dot { flex: none; width: 8px; height: 8px; margin-left: 4px; border-radius: 50%; background: var(--fg-dim); }
 .conv-dot.working { background: var(--blue); animation: soft-pulse 1.4s ease-in-out infinite; }
@@ -2786,11 +2783,11 @@ button.conv-pal-row.active { background: var(--bg-active); }
      it here: the field's placeholder and the page's header name it. */
   .conv-toolbar > .conv-chip.agent { display: none; }
 }
-/* Before the chips would cut to "Opu…", model, effort and mode fold into
+/* Before the chips would cut to "Opu…", model and effort fold into
    "…" and the long labels become their icon (the label stays the name). */
 @container conv (max-width: 720px) {
   .conv-chip-word, .conv-alt-label { display: none; }
-  .conv-toolbar > .conv-chip.model, .conv-toolbar > .conv-chip.effort, .conv-toolbar > button.conv-mode { display: none; }
+  .conv-toolbar > .conv-chip.model, .conv-toolbar > .conv-chip.effort { display: none; }
   .conv-toolbar > .conv-more:not(.hidden) { display: inline-flex; }
   .conv-alt-icon { display: inline-flex; }
   /* Its icon alone, it is a round button like Stop and Send: filled, not outlined. */

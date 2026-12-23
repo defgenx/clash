@@ -32,6 +32,16 @@ pub enum ModeVia {
     Command(&'static str),
 }
 
+impl ModeVia {
+    /// The key it is, when it is one.
+    pub fn key(self) -> Option<&'static str> {
+        match self {
+            Self::Key(key) => Some(key),
+            Self::Command(_) => None,
+        }
+    }
+}
+
 /// What changes an agent's mode, with the words its button uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ModeSwitch {
@@ -42,6 +52,28 @@ pub struct ModeSwitch {
     pub chord: &'static str,
     pub label: &'static str,
     pub title: &'static str,
+    /// The modes it goes through, for the menu.
+    pub modes: &'static [ModeChoice],
+}
+
+/// One mode of an agent, as the mode menu lists it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ModeChoice {
+    /// As `mode_on_screen` names it.
+    pub name: &'static str,
+    pub label: &'static str,
+    pub detail: &'static str,
+}
+
+/// Whether the mode key is pressed once more on the way to `want`: `seen` are
+/// the modes the screen named so far, oldest first. It ends on `want`, on a
+/// press that changed nothing, and once the cycle is back where it began (this
+/// session does not offer `want`).
+pub fn press_mode_again(seen: &[String], want: &str) -> bool {
+    let Some(now) = seen.last() else {
+        return false;
+    };
+    now != want && !seen[..seen.len() - 1].contains(now)
 }
 
 /// How a session's model is changed from its prompt: `/<command> <model>`.
@@ -174,6 +206,11 @@ pub trait AgentConsole: Sync {
         None
     }
 
+    /// The same name for the mode its transcript records (`latest_mode`).
+    fn mode_named(&self, _recorded: &str) -> Option<&'static str> {
+        None
+    }
+
     /// The named key that interrupts the current turn.
     fn stop_key(&self) -> &'static str {
         "esc"
@@ -263,7 +300,17 @@ mod tests {
             read("  ⏸ plan mode on (shift+tab to cycle)").as_deref(),
             Some("plan mode")
         );
-        assert_eq!(read("  ? for shortcuts").as_deref(), Some("default"));
+        // Manual mode names no key, nor does any mode on a narrow screen.
+        assert_eq!(
+            read("  ⏸ manual mode on · ← for agents").as_deref(),
+            Some("manual mode")
+        );
+        assert_eq!(
+            read("  ⏵⏵ accept edits on · ← for ag…").as_deref(),
+            Some("accept edits")
+        );
+        assert_eq!(read("  ⏵⏵ auto mode on").as_deref(), Some("auto mode"));
+        assert_eq!(read("  ? for shortcuts").as_deref(), Some("manual mode"));
         assert_eq!(read("│ 2. No │"), None, "a dialog covers the footer");
         assert_eq!(console(AgentKind::Omp).mode_on_screen(&screen("x")), None);
     }
@@ -315,6 +362,39 @@ mod tests {
                 "{kind:?}: never a key that types"
             );
         }
+    }
+
+    #[test]
+    fn the_mode_key_is_pressed_until_the_mode_or_a_full_turn() {
+        let again = |seen: &[&str], want: &str| {
+            press_mode_again(
+                &seen.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+                want,
+            )
+        };
+        assert!(again(&["auto"], "plan"));
+        assert!(again(&["auto", "manual"], "plan"));
+        assert!(!again(&["auto", "manual", "plan"], "plan"), "there");
+        assert!(!again(&["auto", "manual", "auto"], "plan"), "not offered");
+        assert!(!again(&["auto", "auto"], "plan"), "the key did nothing");
+        assert!(!again(&[], "plan"), "no mode on screen");
+    }
+
+    #[test]
+    fn a_mode_menu_lists_what_the_screen_can_name() {
+        for kind in ALL {
+            let modes = console(kind).mode().unwrap().modes;
+            assert!(modes.len() > 1, "{kind:?}");
+        }
+        let claude = console(AgentKind::Claude);
+        let listed = |name: &str| claude.mode().unwrap().modes.iter().any(|m| m.name == name);
+        for recorded in ["default", "manual", "acceptEdits", "plan", "auto"] {
+            assert!(
+                claude.mode_named(recorded).is_some_and(listed),
+                "{recorded}"
+            );
+        }
+        assert_eq!(claude.mode_named("something new"), None);
     }
 
     #[test]

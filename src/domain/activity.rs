@@ -180,6 +180,8 @@ pub struct Transcript {
     pub model_name: Option<String>,
     /// The reasoning effort the transcript last records, when it records one.
     pub effort: Option<String>,
+    /// The permission mode it last records, when it records one.
+    pub mode: Option<String>,
 }
 
 /// One subagent as the Subagents view lists it: what it was asked, how it

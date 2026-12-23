@@ -795,6 +795,8 @@ struct Source {
     say: Act<(String, input::When), serde_json::Value>,
     /// A named key, with the question the card showed (`conversation_key`).
     conv_key: Act<(String, Option<core::ScreenPrompt>), ()>,
+    /// The mode to switch to → the one it ends in (`conversation_mode`).
+    conv_mode: Act<String, String>,
     /// A typed answer, a confirmation or a step on the dialog the card
     /// showed (`conversation_dialog`).
     conv_dialog: Act<(input::DialogOp, Option<core::ScreenPrompt>), ()>,
@@ -817,6 +819,30 @@ enum KeeperOp {
     Pause(clash::application::keeper::Pause),
     /// Drop every waiting call; `true` also stops the run in progress.
     Clear(bool),
+    /// Raise a listed call again.
+    Recall(String),
+    /// Drop one call still waiting.
+    Cancel(String),
+    /// Mark a result that needs the user as handled.
+    Settle(SettleBody),
+    /// Accept or decline a standing rule it proposed.
+    Rule(RuleBody),
+    /// Go on with another installed agent (its run stopped on a usage limit).
+    Continue(String),
+}
+
+/// A result of a keeper's run, named as the desktop names it.
+#[derive(Debug, Clone, serde::Deserialize)]
+struct SettleBody {
+    call: String,
+    kind: String,
+    thing: String,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+struct RuleBody {
+    proposal: String,
+    accept: bool,
 }
 
 /// The lead's session id out of the desktop command's answer (`sessionId`),
@@ -871,6 +897,7 @@ fn gui_source(app: AppHandle) -> Source {
     let for_image = app.clone();
     let for_say = app.clone();
     let for_conv_key = app.clone();
+    let for_conv_mode = app.clone();
     let for_conv_dialog = app.clone();
     let for_commands = app.clone();
     let for_models = app.clone();
@@ -921,6 +948,12 @@ fn gui_source(app: AppHandle) -> Source {
             Box::pin(async move {
                 crate::conversation::press(&app.state::<GuiState>(), &id, &key, shown.as_ref())
                     .await
+            })
+        }),
+        conv_mode: std::sync::Arc::new(move |id, mode| {
+            let app = for_conv_mode.clone();
+            Box::pin(async move {
+                crate::conversation::switch_mode(&app.state::<GuiState>(), &id, &mode).await
             })
         }),
         conv_dialog: std::sync::Arc::new(move |id, (op, shown)| {
@@ -1055,6 +1088,28 @@ fn gui_source(app: AppHandle) -> Source {
                     )
                     .await
                     .map(|_| ()),
+                    KeeperOp::Recall(call) => crate::keepers::recall_keeper_call(
+                        app.clone(),
+                        app.state::<GuiState>(),
+                        id,
+                        call,
+                    ),
+                    KeeperOp::Cancel(call) => {
+                        crate::keepers::cancel_keeper_call(app.clone(), id, call)
+                    }
+                    KeeperOp::Settle(r) => crate::keepers::settle_keeper_result(
+                        app.clone(),
+                        id,
+                        r.call,
+                        r.kind,
+                        r.thing,
+                    ),
+                    KeeperOp::Rule(r) => {
+                        crate::keepers::answer_keeper_rule(app.clone(), id, r.proposal, r.accept)
+                    }
+                    KeeperOp::Continue(agent) => {
+                        crate::keepers::continue_keeper_elsewhere(app.clone(), id, agent).await
+                    }
                 }
             })
         }),
@@ -1307,6 +1362,7 @@ fn detach_actions(mut s: Source) -> Source {
     s.followup = detached(s.followup);
     s.say = detached(s.say);
     s.conv_key = detached(s.conv_key);
+    s.conv_mode = detached(s.conv_mode);
     s.conv_dialog = detached(s.conv_dialog);
     s.cancel_queued = detached(s.cancel_queued);
     s.stash = detached(s.stash);
@@ -1581,6 +1637,10 @@ fn router(source: Source) -> Router {
             post(api_conv_key).options(preflight),
         )
         .route(
+            "/api/sessions/{id}/conv-mode",
+            post(api_conv_mode).options(preflight),
+        )
+        .route(
             "/api/sessions/{id}/conv-dialog",
             post(api_conv_dialog).options(preflight),
         )
@@ -1643,6 +1703,26 @@ fn router(source: Source) -> Router {
         .route(
             "/api/keepers/{id}/clear",
             post(api_keeper_clear).options(preflight),
+        )
+        .route(
+            "/api/keepers/{id}/recall",
+            post(api_keeper_recall).options(preflight),
+        )
+        .route(
+            "/api/keepers/{id}/cancel",
+            post(api_keeper_cancel).options(preflight),
+        )
+        .route(
+            "/api/keepers/{id}/settle",
+            post(api_keeper_settle).options(preflight),
+        )
+        .route(
+            "/api/keepers/{id}/rule",
+            post(api_keeper_rule).options(preflight),
+        )
+        .route(
+            "/api/keepers/{id}/continue",
+            post(api_keeper_continue).options(preflight),
         )
         .route("/api/keepers/{id}/hook", post(api_keeper_hook))
         .route("/api/teams", get(api_teams).options(preflight))
@@ -2697,6 +2777,25 @@ async fn api_conv_key(
 }
 
 #[derive(serde::Deserialize)]
+struct ConvModeBody {
+    mode: String,
+}
+
+/// Switch the session's mode from the Conversation view
+/// (`conversation_mode`); answers the mode it ends in.
+async fn api_conv_mode(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<ConvModeBody>,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
+        return r;
+    }
+    conversation_answer((src.conv_mode)(id, body.mode).await)
+}
+
+#[derive(serde::Deserialize)]
 struct ConvDialogBody {
     op: input::DialogOp,
     /// The dialog the card showed: an op acts only on that one.
@@ -2897,6 +2996,15 @@ async fn api_usage_live(
     usage_answer(&src, UsageAsk::Live { filter }).await
 }
 
+/// Run `op` on keeper `id`: 204, or 400 with why not. The caller has passed
+/// `refuse`.
+async fn keeper_op(src: &Source, id: String, op: KeeperOp) -> Response {
+    match (src.keeper)(id, op).await {
+        Ok(()) => cors(StatusCode::NO_CONTENT.into_response()),
+        Err(e) => cors((StatusCode::BAD_REQUEST, e).into_response()),
+    }
+}
+
 async fn api_keeper_call(
     AxState(src): AxState<Source>,
     AxPath(id): AxPath<String>,
@@ -2906,10 +3014,7 @@ async fn api_keeper_call(
     if let Some(r) = refuse(&src, &headers, Target::New) {
         return r;
     }
-    match (src.keeper)(id, KeeperOp::Call(body.text)).await {
-        Ok(()) => cors(StatusCode::NO_CONTENT.into_response()),
-        Err(e) => cors((StatusCode::BAD_REQUEST, e).into_response()),
-    }
+    keeper_op(&src, id, KeeperOp::Call(body.text)).await
 }
 
 #[derive(serde::Deserialize)]
@@ -2930,10 +3035,7 @@ async fn api_keeper_pause(
     let Some(pause) = clash::application::keeper::Pause::parse(&body.mode) else {
         return cors((StatusCode::BAD_REQUEST, "unknown pause").into_response());
     };
-    match (src.keeper)(id, KeeperOp::Pause(pause)).await {
-        Ok(()) => cors(StatusCode::NO_CONTENT.into_response()),
-        Err(e) => cors((StatusCode::BAD_REQUEST, e).into_response()),
-    }
+    keeper_op(&src, id, KeeperOp::Pause(pause)).await
 }
 
 #[derive(serde::Deserialize)]
@@ -2952,10 +3054,83 @@ async fn api_keeper_clear(
     if let Some(r) = refuse(&src, &headers, Target::New) {
         return r;
     }
-    match (src.keeper)(id, KeeperOp::Clear(body.stop)).await {
-        Ok(()) => cors(StatusCode::NO_CONTENT.into_response()),
-        Err(e) => cors((StatusCode::BAD_REQUEST, e).into_response()),
+    keeper_op(&src, id, KeeperOp::Clear(body.stop)).await
+}
+
+#[derive(serde::Deserialize)]
+struct KeeperCallBody {
+    /// A call's id, as `GET /api/keepers` lists it.
+    call: String,
+}
+
+/// Call it again with the request of one of its calls.
+async fn api_keeper_recall(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<KeeperCallBody>,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::New) {
+        return r;
     }
+    keeper_op(&src, id, KeeperOp::Recall(body.call)).await
+}
+
+/// Drop one call still waiting for delivery.
+async fn api_keeper_cancel(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<KeeperCallBody>,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::New) {
+        return r;
+    }
+    keeper_op(&src, id, KeeperOp::Cancel(body.call)).await
+}
+
+/// Mark a result that needs the user as handled.
+async fn api_keeper_settle(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<SettleBody>,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::New) {
+        return r;
+    }
+    keeper_op(&src, id, KeeperOp::Settle(body)).await
+}
+
+/// Answer a standing rule the keeper proposed.
+async fn api_keeper_rule(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<RuleBody>,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::New) {
+        return r;
+    }
+    keeper_op(&src, id, KeeperOp::Rule(body)).await
+}
+
+#[derive(serde::Deserialize)]
+struct ContinueBody {
+    agent: String,
+}
+
+/// Go on with another agent CLI, its interrupted call delivered again there.
+async fn api_keeper_continue(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<ContinueBody>,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::New) {
+        return r;
+    }
+    keeper_op(&src, id, KeeperOp::Continue(body.agent)).await
 }
 
 /// A keeper's webhook. Public (no device token): the HMAC signature over the
@@ -4212,10 +4387,12 @@ pub(crate) mod tests {
     /// What the test actions typed into a session, newest last.
     static TYPED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
+    /// Every action the test server ran, oldest first.
+    static LOG: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
     /// Actions that record what they were asked, for a session called "s1".
     fn test_actions(on: bool) -> Source {
-        use std::sync::{Arc, Mutex};
-        static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        use std::sync::Arc;
         Source {
             status: Arc::new(|| {
                 core::instance_status(
@@ -4429,6 +4606,7 @@ pub(crate) mod tests {
                     }
                 })
             }),
+            conv_mode: Arc::new(|_, mode| Box::pin(async move { Ok(mode) })),
             conv_key: Arc::new(|_, (key, shown)| {
                 Box::pin(async move {
                     match (key.as_str(), shown) {
@@ -4703,6 +4881,29 @@ pub(crate) mod tests {
                 .0,
             403
         );
+        for (op, body, seen) in [
+            ("recall", r#"{"call":"c1"}"#, r#"Recall("c1")"#),
+            ("cancel", r#"{"call":"c1"}"#, r#"Cancel("c1")"#),
+            (
+                "settle",
+                r#"{"call":"c1","kind":"pr","thing":"x#1"}"#,
+                r#"Settle(SettleBody { call: "c1", kind: "pr", thing: "x#1" })"#,
+            ),
+            (
+                "rule",
+                r#"{"proposal":"p1","accept":true}"#,
+                r#"Rule(RuleBody { proposal: "p1", accept: true })"#,
+            ),
+            ("continue", r#"{"agent":"omp"}"#, r#"Continue("omp")"#),
+        ] {
+            let path = format!("/api/keepers/ops-{op}/{op}");
+            assert_eq!(raw(&on, "POST", &path, "nope", body).await.0, 401, "{op}");
+            assert_eq!(raw(&off, "POST", &path, &token, body).await.0, 403, "{op}");
+            let line = format!("keeper ops-{op} {seen}");
+            assert!(!LOG.lock().unwrap().contains(&line), "{op} ran refused");
+            assert_eq!(raw(&on, "POST", &path, &token, body).await.0, 204, "{op}");
+            assert!(LOG.lock().unwrap().contains(&line), "{line}");
+        }
     }
 
     /// The Machines view's calls, as the backend sends them, against the real
@@ -5643,6 +5844,14 @@ pub(crate) mod tests {
             "async fn api_scroll(",
             "async fn api_fit(",
             "async fn api_followup(",
+            "async fn api_keeper_call(",
+            "async fn api_keeper_pause(",
+            "async fn api_keeper_clear(",
+            "async fn api_keeper_recall(",
+            "async fn api_keeper_cancel(",
+            "async fn api_keeper_settle(",
+            "async fn api_keeper_rule(",
+            "async fn api_keeper_continue(",
             "async fn api_stash(",
             "async fn api_inbox_read(",
             "async fn api_insight_act(",
@@ -5654,6 +5863,7 @@ pub(crate) mod tests {
             "async fn api_turns(",
             "async fn api_say(",
             "async fn api_conv_key(",
+            "async fn api_conv_mode(",
             "async fn api_conv_dialog(",
             "async fn api_commands(",
             "async fn api_models(",

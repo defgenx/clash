@@ -2762,6 +2762,7 @@ async fn session_turns(
             model: value,
             model_name: seen.map(|(_, name)| name),
             effort: None,
+            mode: None,
         }))
     })
     .await?;
@@ -2772,6 +2773,16 @@ async fn session_turns(
         Some(t) => Some(with_catalog_name(&handle, &id, t)),
         t => t,
     };
+    // In the word the session's screen uses, which the mode menu lists.
+    let turns = turns.map(|mut t| {
+        t.mode = t.mode.and_then(|recorded| {
+            let (session, _) = displayed_session(&handle.state::<GuiState>(), &id)?;
+            clash::application::agent_console::console(session.agent)
+                .mode_named(&recorded)
+                .map(str::to_string)
+        });
+        t
+    });
     Ok(SessionTurns {
         transcript: turns,
         caps: conversation::caps_of(&handle.state::<GuiState>(), &id),
@@ -4391,6 +4402,7 @@ fn main() {
             conversation::conversation_send,
             conversation::conversation_screen,
             conversation::conversation_key,
+            conversation::conversation_mode,
             conversation::conversation_dialog,
             conversation::conversation_commands,
             conversation::conversation_models,

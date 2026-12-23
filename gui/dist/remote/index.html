@@ -587,7 +587,17 @@
   .r-keeper-page .keeper-hero-main { flex-basis: 180px; }
   .r-keeper-page .keeper-wire-chip { margin-top: 6px; }
   .r-keeper-page .keeper-wire-chip .hint { margin-left: auto; flex: none; }
-  .r-keeper-acts { padding: 12px 0 0; }
+  /* What you can ask of a keeper, two to a row; a long one takes the row. */
+  .r-keeper-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .r-keeper-acts .r-btn { min-width: 0; margin: 0; }
+  .r-keeper-acts > .hint { grid-column: 1 / -1; margin: 0; }
+  #r-bsheet .r-keeper-acts > .r-btn.wide { grid-column: 1 / -1; margin: 0; }
+  .r-keeper-page .keeper-rule { flex-direction: column; align-items: stretch; gap: 8px; }
+  .r-keeper-page .keeper-rule-text { font-size: 14px; }
+  .r-keeper-page .keeper-rule-tools .r-btn { flex: 1; min-height: 40px; font-size: 13px; }
+  .r-keeper-page .keeper-result-acts > button { flex: 1; min-height: 40px; font-size: 13.5px; border-radius: 10px; }
+  .r-keeper-page .keeper-run-head .r-btn { margin-left: auto; }
+  .r-keeper-page .keeper-proposal { font-size: 13px; }
   /* Result cards on a phone: the badge over the text, 44px targets. */
   /* Stacked, the body takes the card's width (not its content's), and its
      chips wrap instead of widening the sheet or cutting a PR's number. */

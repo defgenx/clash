@@ -143,8 +143,15 @@ fn transcripts(dirs: &TranscriptDirs, agent: AgentKind, cwd: &str, ids: &[String
 /// of even a long session; past it, `truncated` says earlier ones are left out.
 const TRANSCRIPT_BYTES: u64 = 8 * 1024 * 1024;
 
-/// A parsed transcript: its stamp, runs, model and effort.
-type CachedTranscript = (String, Vec<Run>, Option<rules::SeenModel>, Option<String>);
+/// A parsed transcript: its runs, model, effort and permission mode.
+type Parsed = (
+    Vec<Run>,
+    Option<rules::SeenModel>,
+    Option<String>,
+    Option<String>,
+);
+/// With the stamp of the file it was parsed from.
+type CachedTranscript = (String, Parsed);
 static TRANSCRIPTS: Mutex<Option<HashMap<(PathBuf, bool), CachedTranscript>>> = Mutex::new(None);
 
 /// What changes whenever the file does: its size and time.
@@ -170,27 +177,27 @@ pub fn transcript(path: &Path, roots: &Roots, own: bool, count: usize) -> Transc
     let key = (path.to_path_buf(), own);
     let cached = || {
         let cache = TRANSCRIPTS.lock().unwrap_or_else(|e| e.into_inner());
-        let (at, runs, model, effort) = cache.as_ref()?.get(&key)?;
-        (*at == stamp).then(|| (runs.clone(), model.clone(), effort.clone()))
+        let (at, parsed) = cache.as_ref()?.get(&key)?;
+        (*at == stamp).then(|| parsed.clone())
     };
-    let (runs, model, effort) = cached().unwrap_or_else(|| {
+    let (runs, model, effort, mode) = cached().unwrap_or_else(|| {
         // Read and parsed with the cache unlocked: a long conversation at
         // work must not hold up the read of another.
         let lines = read_tail(path, TRANSCRIPT_BYTES);
         let all = || lines.iter().map(String::as_str);
-        let runs = rules::parse_transcript(all(), roots, own);
-        let model = rules::latest_model(all());
-        let effort = rules::latest_effort(all());
+        let parsed: Parsed = (
+            rules::parse_transcript(all(), roots, own),
+            rules::latest_model(all()),
+            rules::latest_effort(all()),
+            rules::latest_mode(all()),
+        );
         let mut cache = TRANSCRIPTS.lock().unwrap_or_else(|e| e.into_inner());
         let map = cache.get_or_insert_with(HashMap::new);
         if map.len() >= MAX_CACHED && !map.contains_key(&key) {
             map.clear();
         }
-        map.insert(
-            key.clone(),
-            (stamp.clone(), runs.clone(), model.clone(), effort.clone()),
-        );
-        (runs, model, effort)
+        map.insert(key.clone(), (stamp.clone(), parsed.clone()));
+        parsed
     });
     let (turns, total) = rules::newest_turns(runs, count);
     let (model, model_name) = model.map_or((None, None), |m| (Some(m.id), Some(m.name)));
@@ -202,6 +209,7 @@ pub fn transcript(path: &Path, roots: &Roots, own: bool, count: usize) -> Transc
         model,
         model_name,
         effort,
+        mode,
     }
 }
 
