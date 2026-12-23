@@ -55,6 +55,12 @@ const SCENES = {
     await openSkills();
     newSkillFlow();
   },
+  // The New session dialog, its model list open.
+  "new-session": async () => {
+    showNewSessionModal();
+    await new Promise((r) => setTimeout(r, 300));
+    document.querySelector("#ns-model-row .model-pick-btn").click();
+  },
   // The top bar's right-click menu: what it shows, and the usage pill's figure.
   "topbar-menu": async () => {
     await new Promise((r) => setTimeout(r, 300));
@@ -96,6 +102,21 @@ const SCENES = {
   terminal: () => openSession(state.sessions.find((s) => s.is_running && s.source !== "Wild").id),
   // A session read as its conversation, with a picture in a prompt and one a tool read.
   conversation: () => setSessionFace(state.sessions.find((s) => s.is_running && s.source !== "Wild").id, "conv"),
+  // The conversation's model menu, and its effort menu.
+  "model-menu": async () => {
+    setSessionFace(state.sessions.find((s) => s.is_running && s.source !== "Wild").id, "conv");
+    await new Promise((r) => setTimeout(r, 900));
+    document.querySelector(".conv-chip.model").click();
+    await new Promise((r) => setTimeout(r, 300));
+    if (!document.querySelector(".conv-palette:not(.hidden) .conv-pal-row")) throw new Error("the model menu did not stay open");
+  },
+  "effort-menu": async () => {
+    setSessionFace(state.sessions.find((s) => s.is_running && s.source !== "Wild").id, "conv");
+    await new Promise((r) => setTimeout(r, 900));
+    document.querySelector(".conv-chip.effort").click();
+    await new Promise((r) => setTimeout(r, 300));
+    if (!document.querySelector(".conv-palette:not(.hidden) .conv-pal-row")) throw new Error("the effort menu did not stay open");
+  },
   // Files searching a checkout, a hit open in the editor.
   editor: async () => {
     const F = window.HarnessFixtures.files;

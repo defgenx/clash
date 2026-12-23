@@ -226,6 +226,31 @@ impl Agents {
         }
     }
 
+    /// `launch` started on `model` (empty = the agent CLI's own default). The
+    /// first launch only: a resume keeps the model the conversation is on, so
+    /// a later `/model` is never undone.
+    pub fn with_model(
+        &self,
+        agent: AgentKind,
+        mut launch: Launch,
+        model: &str,
+    ) -> Result<Launch, String> {
+        use crate::application::harness::plain_token;
+        let model = model.trim();
+        let h = crate::application::harness::of(agent);
+        if !model.is_empty() && !(plain_token(model) && h.valid_model(model)) {
+            return Err(format!(
+                "Not a model name for {}: {}",
+                h.label(),
+                h.model_hint()
+            ));
+        }
+        launch
+            .args
+            .extend(crate::application::harness::model_args(agent, model));
+        Ok(launch)
+    }
+
     /// Relaunch `session_id` after its process died: resolve the id forward to
     /// the current conversation (lineage, plus Claude's resume forks), record
     /// it, and resume it when a transcript exists — otherwise start fresh
@@ -757,6 +782,20 @@ mod tests {
     }
 
     /// Each harness gets its own lead and its own subagent pin.
+    #[test]
+    fn a_session_starts_on_the_model_picked_for_it() {
+        let agents = Agents::from_config(&Config::default());
+        let start = |m: &str| agents.with_model(AgentKind::Claude, Launch::default(), m);
+        assert_eq!(
+            start(" claude-opus-5-6 ").unwrap().args,
+            ["--model", "claude-opus-5-6"]
+        );
+        assert!(start("").unwrap().args.is_empty());
+        for bad in ["--dangerous", "a b"] {
+            assert!(start(bad).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn workflow_models_are_applied_per_harness() {
         let dir = tempfile::TempDir::new().unwrap();

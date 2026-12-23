@@ -492,6 +492,8 @@ test("the model picker groups by provider, presets first, and the search keeps t
   assert.equal(gone.groups[0].group, "", "the current model's group stays first");
   assert.equal(gone.groups[0].models[0].label, "old-model (now)");
   assert.equal(k.modelGroups([{ value: "", label: "Default" }], "", "").catalog, false);
+  const old = k.modelGroups([{ value: "o5", label: "O5", group: "older" }, { value: "o6", label: "O6" }], "", "").groups;
+  assert.deepEqual(old.map((g) => [g.label, g.models[0].value]), [["", "o6"], ["Older models", "o5"]]);
   assert.equal(k.providerLabel("claude-subscription-directsdk"), "Claude Subscription Directsdk");
 });
 

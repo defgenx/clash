@@ -1686,12 +1686,26 @@
     }
 
     /// The effort chip: a menu of the agent's levels, set from here.
-    function convEffortClick(ctl) {
+    async function convEffortClick(ctl) {
       const sw = convCaps(ctl).effortSwitch;
       if (!sw) return;
       if (ctl.pal && ctl.pal.kind === "effort") return convPaletteSet(ctl, null);
       if (!(typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches)) ctl.ta.focus();
-      const rows = effortRows(sw, ctl.data && ctl.data.effort);
+      // Only the levels the session's model takes, where its CLI says them.
+      const opened = { kind: "effort", loading: true, items: [], active: 0 };
+      convPaletteSet(ctl, opened);
+      let model = null;
+      try {
+        model = modelRows(await invoke("conversation_models", { sessionId: ctl.src.sessionId }), ctl.data && ctl.data.model).find((r) => r.current);
+      } catch (e) {
+        dlog(`conversation models failed: ${e}`);
+      }
+      if (ctl.pal !== opened) return;
+      const rows = effortRows(sw, ctl.data && ctl.data.effort, model && model.efforts);
+      if (!rows.length) {
+        convPaletteSet(ctl, null);
+        return flashToast(`${model.name} has no effort setting`);
+      }
       convPaletteSet(ctl, { kind: "effort", items: rows, active: Math.max(0, rows.findIndex((r) => r.current)) });
     }
 
@@ -1780,7 +1794,7 @@
         if (ctl.palFilter) ctl.palFilter.value = "";
         return box.replaceChildren();
       }
-      if (pal.loading) return box.replaceChildren(keeperEl("div", "conv-pal-empty", pal.kind === "model" ? "Loading models…" : "Loading commands…"));
+      if (pal.loading) return box.replaceChildren(keeperEl("div", "conv-pal-empty", { model: "Loading models…", effort: "Loading levels…" }[pal.kind] || "Loading commands…"));
       // A long model list gets its filter on top, the same node every repaint.
       const filter = pal.kind === "model" && pal.filtered ? convModelFilter(ctl) : null;
       if (filter) filter.placeholder = `Filter ${pal.all.length} models…`;

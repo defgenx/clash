@@ -135,6 +135,7 @@ pub fn parse_hermes_models(json: &str) -> Vec<ModelOption> {
                 value,
                 label: id.into(),
                 group: provider.clone(),
+                efforts: None,
             });
         }
     }

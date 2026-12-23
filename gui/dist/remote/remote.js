@@ -2768,11 +2768,40 @@
         agent = v;
         buzz(4);
         for (const x of agentChips) x.classList.toggle("on", x.dataset.v === v);
+        loadModels();
       });
       c.dataset.v = v;
       return c;
     });
     agents.append(...agentChips);
+    // The agent's own models; hidden while none came (an older desktop).
+    const model = el("select");
+    const modelField = el("div", "r-model hidden");
+    modelField.append(el("label", null, "MODEL"), model);
+    const loadModels = async () => {
+      const asked = agent;
+      model.replaceChildren();
+      modelField.classList.add("hidden");
+      const m = current();
+      const r = m && (await call(m, `/api/models/${encodeURIComponent(asked)}`, undefined, 20000));
+      if (!r || !r.ok || !Array.isArray(r.body) || asked !== agent) return;
+      for (const g of modelGroups(r.body, "", "").groups) {
+        const opts = g.models.map((x) => {
+          const o = el("option", null, x.label);
+          o.value = x.value;
+          return o;
+        });
+        if (!g.group) model.append(...opts);
+        else {
+          const box = el("optgroup");
+          box.label = g.label;
+          box.append(...opts);
+          model.append(box);
+        }
+      }
+      modelField.classList.toggle("hidden", model.options.length < 2);
+    };
+    loadModels();
     const first = el("textarea");
     first.rows = 3;
     first.placeholder = "First message (optional): it is sent once the session is ready";
@@ -2782,7 +2811,7 @@
     const start = button("▶ Start session", "r-btn primary wide r-form-go", null);
     start.type = "submit";
     const wsField = wss.length > 1 ? [el("label", null, "WORKSPACE"), wsRow] : [];
-    form.append(el("label", null, "FOLDER"), ...folder.nodes, ...wsField, el("label", null, "NAME"), name, el("label", null, "AGENT"), agents, el("label", null, "FIRST MESSAGE"), first, err, start);
+    form.append(el("label", null, "FOLDER"), ...folder.nodes, ...wsField, el("label", null, "NAME"), name, el("label", null, "AGENT"), agents, modelField, el("label", null, "FIRST MESSAGE"), first, err, start);
     form.onsubmit = (e) => {
       e.preventDefault();
       const m = current();
@@ -2790,7 +2819,7 @@
       if (!cwd || !m) return;
       submitOnce(start, "Starting…", err, async () => {
         const workspace = data && data.url === selected ? pickedWorkspace(data.workspaces, wsAt) : null;
-        const r = await call(m, "/api/sessions", { cwd, name: name.value.trim(), agent, workspace }, 20000);
+        const r = await call(m, "/api/sessions", { cwd, name: name.value.trim(), agent, model: model.value, workspace }, 20000);
         if (!r.ok) return r.status === 400 ? "That folder can't be used — is it a folder on that machine?" : actionError(r.status);
         // Queued behind the session's start: the prompt queue delivers it once it is ready.
         if (first.value.trim()) await call(m, sessionPath("say", r.body.id), { text: first.value.trim(), when: "auto" }, 15000);

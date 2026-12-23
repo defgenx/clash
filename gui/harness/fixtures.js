@@ -236,7 +236,7 @@
   const model = (value, label, group = "", detail = "") => ({ value, label, group, detail });
   const autonomy = [{ level: "auto", label: "Auto", detail: "", native: "auto", exact: true }];
   const harness = [
-    { agent: "claude", label: "Claude Code", installed: true, defaultModel: "", defaultAutonomy: "auto", autonomy, models: [model("", "Default"), model("claude-opus-5-5", "Opus 5.5"), model("claude-sonnet-5-5", "Sonnet 5.5"), model("claude-haiku-5-5", "Haiku 5.5")] },
+    { agent: "claude", label: "Claude Code", installed: true, defaultModel: "", defaultAutonomy: "auto", autonomy, models: [model("", "Default"), model("claude-opus-5-6", "Opus 5.6", "", "For complex work and everyday tasks"), model("claude-fable-5-2", "Fable 5.2", "", "For your toughest challenges"), model("claude-sonnet-5-6", "Sonnet 5.6", "", "Most efficient for simpler tasks"), model("claude-haiku-5-5", "Haiku 5.5", "", "Fastest for quick answers"), model("claude-opus-5-5", "Opus 5.5", "older", "For complex work and everyday tasks"), model("claude-sonnet-5-5", "Sonnet 5.5", "older", "Most efficient for simpler tasks"), model("claude-opus-5", "Opus 5", "older", "For complex work and everyday tasks")] },
     {
       agent: "omp",
       label: "OMP",
@@ -611,5 +611,15 @@
   const skillText = {
     "deploy-check": "---\nname: deploy-check\ndescription: \"Checks a deploy before it goes out. Use when the user asks to deploy or release.\"\n---\n\n# deploy-check\n\n1. Read the release notes and the migrations it carries.\n2. Check that CI is green on the commit being deployed (`gh run list`).\n3. Say what could break, and what to watch once it is out.\n",
   };
-  root.HarnessFixtures = { NOW, sessions, workflows, keepers, docs, harness, screens, answers, conversations, subagentCards, agents, usage, usageLive, files, skills, skillText };
+  // What Claude Code's console can do (`AgentConsole`, serialized), as a turns read reports it.
+  const caps = {
+    label: "Claude Code", interject: true, interjectVia: "enter", stopKey: "esc", stopGuardMs: 0, blocked: null,
+    mode: { key: "shift-tab", label: "⇧⇥ Mode", chord: "" },
+    modelSwitch: { command: "model" },
+    effortSwitch: { command: "effort", levels: ["low", "medium", "high", "xhigh", "max", "auto"] },
+  };
+  // A model that takes fewer levels than the console lists.
+  harness[0].models[1].efforts = ["low", "medium", "high", "max"];
+
+  root.HarnessFixtures = { caps, NOW, sessions, workflows, keepers, docs, harness, screens, answers, conversations, subagentCards, agents, usage, usageLive, files, skills, skillText };
 })(typeof window !== "undefined" ? window : globalThis);

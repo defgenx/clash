@@ -318,7 +318,7 @@
         const id = idOf(value);
         const exact = !!cur && (cur === value || cur === id || idOf(cur) === id);
         const near = !!cur && (exact || cur.includes(id) || id.endsWith(cur));
-        return { value: m.value, name: String(m.label || m.value), detail: String(m.detail || ""), group: String(m.group || ""), exact, current: near };
+        return { value: m.value, name: String(m.label || m.value), detail: String(m.detail || ""), group: String(m.group || ""), efforts: Array.isArray(m.efforts) ? m.efforts : null, exact, current: near };
       });
     // The model itself, when it is listed, is the only current one.
     const exact = rows.some((r) => r.exact);
@@ -378,10 +378,13 @@
   }
 
   /// The effort menu's rows: the agent's levels, `current` (what the
-  /// transcript last recorded) marked.
-  function effortRows(sw, current) {
+  /// transcript last recorded) marked. `efforts`: the levels the session's
+  /// model takes (`modelRows`), null when unknown; empty leaves no row.
+  function effortRows(sw, current, efforts = null) {
     const cur = String(current || "").toLowerCase();
-    return (sw && Array.isArray(sw.levels) ? sw.levels : []).map((l) => ({ value: l, name: l, detail: EFFORT_WORDS[l] || "", current: l === cur }));
+    const levels = sw && Array.isArray(sw.levels) ? sw.levels : [];
+    const takes = (l) => !efforts || (efforts.length > 0 && (l === "auto" || efforts.includes(l)));
+    return levels.filter(takes).map((l) => ({ value: l, name: l, detail: EFFORT_WORDS[l] || "", current: l === cur }));
   }
 
   /// The effort chip's words: the level the session runs at, else what it is for.

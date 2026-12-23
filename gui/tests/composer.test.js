@@ -694,6 +694,11 @@ test("the effort menu lists the agent's levels and marks the one the session run
   assert.deepEqual(rows.map((r) => [r.value, r.current]), [["off", false], ["high", true], ["auto", false]]);
   assert.equal(rows[2].detail, "the model decides");
   assert.deepEqual(c.effortRows(null, "high"), []);
+  // Only what the session's model takes; none when it has no such setting.
+  const sw = { command: "effort", levels: ["low", "xhigh", "auto"] };
+  assert.deepEqual(c.effortRows(sw, "", ["low"]).map((r) => r.value), ["low", "auto"]);
+  assert.deepEqual(c.effortRows(sw, "", []), []);
+  assert.equal(c.effortRows(sw, "", null).length, 3);
   assert.equal(c.effortLabel("xhigh"), "Effort: xhigh");
   assert.equal(c.effortLabel(""), "Effort", "unknown: what the chip is for");
   assert.equal(c.effortNotice("sent", "max"), "Effort set to max");

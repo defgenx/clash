@@ -1691,7 +1691,7 @@
     { id: "machine", label: "This machine" },
   ];
 
-  const PROVIDER_NAMES = { openrouter: "OpenRouter", anthropic: "Anthropic", openai: "OpenAI", "amazon-bedrock": "Amazon Bedrock", "bedrock-mantle": "Bedrock Mantle", google: "Google", nous: "Nous" };
+  const PROVIDER_NAMES = { openrouter: "OpenRouter", anthropic: "Anthropic", openai: "OpenAI", "amazon-bedrock": "Amazon Bedrock", "bedrock-mantle": "Bedrock Mantle", google: "Google", nous: "Nous", older: "Older models" };
 
   /// A provider id as a heading: `openrouter` → OpenRouter, `x-y` → X Y.
   function providerLabel(id) {

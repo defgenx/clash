@@ -358,6 +358,9 @@ elsewhere is described in [sessions.md](sessions.md).
   - pick a [preset](sessions.md#session-presets), optionally a git worktree, and
     the agent (Claude Code, OMP or Hermes; one whose binary doesn't resolve is greyed
     out);
+  - pick the **model** it starts on, from the agent's own list (`agent_models`,
+    [Choosing a model](#choosing-a-model)); *Default* leaves it to the agent. It
+    sets the first launch only (`Agents::with_model`), so a later `/model` holds;
   - pick what the tab opens as, the terminal or the conversation
     (*Terminal or conversation*, below);
   - optionally write its **first message**, sent once the session is ready
@@ -1311,7 +1314,9 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   `/effort off|minimal|low|medium|high|xhigh|max|auto` for OMP (its thinking
   level), `/reasoning none|minimal|low|medium|high|xhigh|max|ultra` for Hermes
   (this session only). The bare command, which opens a picker in the
-  terminal, is never sent (`effortCommand` in `composer.js`).
+  terminal, is never sent (`effortCommand` in `composer.js`). Where the agent
+  CLI says which levels a model takes (Claude Code does), only those are
+  offered (`effortRows`), and a model without the setting says so in a toast.
 - **A narrow composer.** The toolbar stays one row at any width. Under 720 px
   the model, effort and mode chips fold into **…**, a menu whose rows open the
   same menus or cycle the mode (`convMoreRows`: only what is usable now), and
@@ -2214,9 +2219,11 @@ The same from a terminal:
 
 ## Choosing a model
 
-Every place a model is picked shows it the same way: the keeper editor, Settings
+Every place a model is picked shows it the same way: the New session dialog, the
+keeper editor, Settings
 (Insights, and each agent's workflow models) and the Conversation view's model
-chip. The list comes by provider — clash's presets first, then one section per
+chip. The list comes by provider — the agent's current models first, Claude
+Code's earlier ones under *Older models*, then one section per
 provider the agent CLI lists (OpenRouter, Amazon Bedrock…) — under a filter
 field: type any part of a name, an id or a provider to narrow it, ↑↓ to move,
 Enter to pick, Esc to close. The current model is marked and always stays

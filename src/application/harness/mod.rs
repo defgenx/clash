@@ -445,8 +445,13 @@ pub struct ModelOption {
     pub label: String,
     pub detail: String,
     /// The provider it runs on (`openrouter`, `anthropic`…); empty for
-    /// clash's own presets.
+    /// clash's own presets, `older` for the models an agent CLI keeps behind
+    /// its current ones.
     pub group: String,
+    /// The reasoning efforts it takes, none for a model without the setting;
+    /// absent where the agent CLI does not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub efforts: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -482,6 +487,7 @@ fn model(value: &str, label: &str, detail: &str) -> ModelOption {
         label: label.into(),
         detail: detail.into(),
         group: String::new(),
+        efforts: None,
     }
 }
 
@@ -717,9 +723,9 @@ mod tests {
             "\n",
             r#"{"type":"control_response","response":{"subtype":"success","request_id":"models","response":{"models":[
             {"value":"default","resolvedModel":"claude-opus-9","displayName":"Default (recommended)"},
-            {"value":"opus","resolvedModel":"claude-opus-9","displayName":"Opus 9"},
+            {"value":"opus","resolvedModel":"claude-opus-9","displayName":"Opus 9","description":"For complex work","supportsEffort":true,"supportedEffortLevels":["low","max"]},
             {"value":"claude-opus-9","resolvedModel":"claude-opus-9","displayName":"Opus 9"},
-            {"value":"claude-haiku-4-5-20251001","displayName":"Haiku 4.5"},
+            {"value":"claude-haiku-4-5-20251001","displayName":"Haiku 4.5","overflow":true},
             {"value":"--flag","displayName":"x"}]}}}"#
         );
         let lines: Vec<&str> = out.splitn(2, '\n').collect();
@@ -740,6 +746,17 @@ mod tests {
                 ("claude-haiku-4-5-20251001", "Haiku 4.5"),
             ]
         );
+        let (opus, haiku) = (&offered[1], &offered[2]);
+        assert_eq!(opus.detail, "For complex work");
+        assert_eq!((&*opus.group, &*haiku.group), ("", "older"));
+        assert_eq!(
+            opus.efforts.as_deref(),
+            Some(&["low".to_string(), "max".to_string()][..])
+        );
+        assert_eq!(haiku.efforts.as_deref(), Some(&[][..]));
+        // A list that names no effort at all says nothing about them.
+        let silent = r#"{"type":"control_response","response":{"response":{"models":[{"value":"claude-opus-9"}]}}}"#;
+        assert_eq!(claude::parse_claude_models(silent)[0].efforts, None);
         assert!(claude::parse_claude_models("not json").is_empty());
     }
 

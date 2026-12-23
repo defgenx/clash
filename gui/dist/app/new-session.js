@@ -42,6 +42,32 @@ async function syncAgentPicker() {
   const want = wfAgentDefault("", { ...cfg, workflowAgent: cfg.defaultAgent });
   const pick = document.querySelector(`input[name="ns-agent"][value="${want}"]`);
   if (pick) pick.checked = true;
+  syncModelPicker();
+}
+
+/// The model the new session starts on, "" = the agent's own default; picked
+/// again on every open and for every agent.
+let nsModel = "";
+let nsModelPick = null;
+let nsModelsSeq = 0;
+
+/// Offer the picked agent's own models (`agent_models`), *Default* chosen.
+async function syncModelPicker() {
+  if (!nsModelPick) {
+    nsModelPick = modelPickerEl({ title: "The model this session starts on", onPick: (v) => (nsModel = v) });
+    $("ns-model-row").appendChild(nsModelPick);
+    document.querySelector("#new-session-modal .ns-agent:not(.ns-face)").addEventListener("change", syncModelPicker);
+  }
+  const seq = ++nsModelsSeq;
+  nsModel = "";
+  nsModelPick.setValue("");
+  nsModelPick.setModels([{ value: "", label: "Default", detail: "the agent's own default model", group: "" }]);
+  try {
+    const models = await invoke("agent_models", { agent: selectedAgent() });
+    if (seq === nsModelsSeq && models) nsModelPick.setModels(models);
+  } catch (e) {
+    dlog(`agent models failed: ${e}`);
+  }
 }
 
 function selectedAgent() {
@@ -175,6 +201,7 @@ async function createSession() {
         cols: 120,
         rows: 40,
         agent: selectedAgent(),
+        model: nsModel,
       });
     } else {
       sid = await invoke("create_new_session", {
@@ -183,6 +210,7 @@ async function createSession() {
         cols: 120,
         rows: 40,
         agent: selectedAgent(),
+        model: nsModel,
       });
     }
     const first = $("ns-first").value.trim();

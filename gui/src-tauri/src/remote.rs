@@ -705,6 +705,15 @@ type Watched = (
 type Known =
     std::sync::Arc<dyn Fn(&str) -> Option<clash::domain::entities::AgentKind> + Send + Sync>;
 
+/// What a device may choose for a session it starts.
+struct NewSession {
+    name: String,
+    agent: Option<String>,
+    model: Option<String>,
+    /// The desktop workspace to file it in, by name.
+    workspace: Option<String>,
+}
+
 /// What the API serves and does — the GUI's caches and commands in the app,
 /// fixed values in tests.
 #[derive(Clone)]
@@ -761,9 +770,10 @@ struct Source {
     reload: Act<(), ()>,
     /// Kill a session and remove it, as the desktop's ✕.
     kill: Act<(), ()>,
-    /// Start a new session: `.0` = folder, `(name, agent)` → its id.
-    /// `cwd`, then the name, the agent and the desktop workspace to file it in.
-    create: Act<(String, Option<String>, Option<String>), String>,
+    /// Start a new session in a folder → its id.
+    create: Act<NewSession, String>,
+    /// The models a new session of an agent can start on (`agent_models`).
+    agent_models: Act<(), serde_json::Value>,
     /// A keeper's webhook: `(signature, delivery id, body)`; an error is
     /// `"<status>:<why>"`.
     hook: Act<(String, Option<String>, Vec<u8>), ()>,
@@ -850,6 +860,7 @@ fn gui_source(app: AppHandle) -> Source {
     let for_reload = app.clone();
     let for_kill = app.clone();
     let for_create = app.clone();
+    let for_agent_models = app.clone();
     let for_hook = app.clone();
     let for_keepers = app.clone();
     let for_usage = app.clone();
@@ -1068,14 +1079,28 @@ fn gui_source(app: AppHandle) -> Source {
             let app = for_kill.clone();
             Box::pin(async move { crate::kill_session(app.state::<GuiState>(), id).await })
         }),
-        create: std::sync::Arc::new(move |cwd, (name, agent, workspace)| {
+        create: std::sync::Arc::new(move |cwd, new| {
             let app = for_create.clone();
             Box::pin(async move {
-                let id =
-                    crate::create_new_session(app.state::<GuiState>(), name, cwd, 120, 40, agent)
-                        .await?;
-                started_here(&app, &id, workspace);
+                let id = crate::create_new_session(
+                    app.state::<GuiState>(),
+                    new.name,
+                    cwd,
+                    120,
+                    40,
+                    new.agent,
+                    new.model,
+                )
+                .await?;
+                started_here(&app, &id, new.workspace);
                 Ok(id)
+            })
+        }),
+        agent_models: std::sync::Arc::new(move |agent, ()| {
+            let app = for_agent_models.clone();
+            Box::pin(async move {
+                let list = crate::conversation::agent_models(app, agent).await?;
+                serde_json::to_value(list).map_err(|e| e.to_string())
             })
         }),
         control: std::sync::Arc::new(move || {
@@ -1590,6 +1615,10 @@ fn router(source: Source) -> Router {
             post(api_input).options(preflight),
         )
         .route("/api/sessions", post(api_create).options(preflight))
+        .route(
+            "/api/models/{agent}",
+            get(api_agent_models).options(preflight),
+        )
         .route("/api/pair", post(api_pair).options(preflight))
         .route(
             "/api/sessions/{id}/start",
@@ -2271,9 +2300,23 @@ struct CreateBody {
     name: String,
     #[serde(default)]
     agent: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
     /// The desktop workspace the device had picked, by name.
     #[serde(default)]
     workspace: Option<String>,
+}
+
+/// The models a new session of this agent can start on.
+async fn api_agent_models(
+    AxState(src): AxState<Source>,
+    AxPath(agent): AxPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::New) {
+        return r;
+    }
+    conversation_answer((src.agent_models)(agent, ()).await)
 }
 
 /// Start a new session in a folder of this machine, as the desktop's +.
@@ -2300,7 +2343,13 @@ async fn api_create(
                 .into_response(),
         );
     }
-    match (src.create)(body.cwd, (body.name, body.agent, body.workspace)).await {
+    let new = NewSession {
+        name: body.name,
+        agent: body.agent,
+        model: body.model,
+        workspace: body.workspace,
+    };
+    match (src.create)(body.cwd, new).await {
         Ok(id) => cors(axum::Json(serde_json::json!({ "id": id })).into_response()),
         Err(e) => cors((StatusCode::BAD_REQUEST, e).into_response()),
     }
@@ -4296,7 +4345,12 @@ pub(crate) mod tests {
                     }
                 })
             }),
-            create: Arc::new(|cwd, (name, _, _)| {
+            agent_models: Arc::new(|agent, ()| {
+                Box::pin(async move { Ok(serde_json::json!([{ "value": agent }])) })
+            }),
+            create: Arc::new(|cwd, new| {
+                let name = [Some(new.name), new.model].map(Option::unwrap_or_default);
+                let name = name.join("");
                 Box::pin(async move {
                     if cwd == "/nope" {
                         Err(format!("Not a directory: {cwd}"))
@@ -4807,6 +4861,18 @@ pub(crate) mod tests {
         .await;
         assert_eq!(code, 200);
         assert!(body.contains(r#""id":"new-x""#), "{body}");
+        let (_, body) = raw(
+            &on,
+            "POST",
+            "/api/sessions",
+            &token,
+            r#"{"cwd":"/tmp","name":"x","model":"@m"}"#,
+        )
+        .await;
+        assert!(body.contains(r#""id":"new-x@m""#), "{body}");
+        let (code, body) = raw(&on, "GET", "/api/models/omp", &token, "").await;
+        assert_eq!((code, body.contains("omp")), (200, true));
+        assert_eq!(raw(&off, "GET", "/api/models/omp", &token, "").await.0, 403);
         assert_eq!(
             raw(&on, "POST", "/api/sessions", &token, r#"{"cwd":"/nope"}"#)
                 .await
@@ -5591,6 +5657,7 @@ pub(crate) mod tests {
             "async fn api_conv_dialog(",
             "async fn api_commands(",
             "async fn api_models(",
+            "async fn api_agent_models(",
             "async fn api_question(",
             "async fn api_queued(",
             "async fn api_queued_cancel(",

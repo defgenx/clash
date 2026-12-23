@@ -34,6 +34,7 @@ pub fn parse_omp_models(json: &str) -> Vec<ModelOption> {
             label: name.unwrap_or(selector).into(),
             detail: selector.into(),
             group: provider.into(),
+            efforts: None,
         });
     }
     out

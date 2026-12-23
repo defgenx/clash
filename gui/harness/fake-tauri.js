@@ -38,6 +38,7 @@
     get_home_dir: () => "/Users/dev",
     get_version: () => "0.0.0-harness",
     keeper_harness_options: () => F.harness,
+    agent_models: ({ agent }) => F.harness.find((x) => x.agent === agent).models,
     conversation_models: ({ sessionId }) => {
       const s = F.sessions.find((x) => x.id === sessionId);
       const h = F.harness.find((x) => x.agent === ((s && s.agent) || "claude"));
@@ -46,7 +47,7 @@
     conversation_screen: ({ sessionId }) => ({ prompt: F.screens[sessionId] || null, lines: [] }),
     get_session_turns: ({ sessionId }) => {
       const turns = F.conversations[sessionId];
-      if (turns) return { stamp: "harness", turns, total: turns.length, truncated: false, caps: null };
+      if (turns) return { stamp: "harness", turns, total: turns.length, truncated: false, caps: F.caps, model: "claude-opus-5-6", modelName: "Opus 5.6", effort: "high" };
       const answer = F.answers[sessionId];
       return answer ? { stamp: "harness", turns: [{ prompt: "", answer, steps: [] }] } : null;
     },

@@ -1329,7 +1329,8 @@ fn set_notifications_enabled(state: State<'_, GuiState>, enabled: bool) {
 
 /// Create a brand-new agent session in `cwd` (same pipeline as the TUI's `n`:
 /// register → save name → status starting → daemon spawn). `agent` is
-/// `claude` | `omp`; absent means the configured default.
+/// `claude` | `omp`; absent means the configured default. `model`: one of
+/// `agent_models`, absent or empty for the agent's own default.
 #[tauri::command]
 async fn create_new_session(
     state: State<'_, GuiState>,
@@ -1338,6 +1339,7 @@ async fn create_new_session(
     cols: u16,
     rows: u16,
     agent: Option<String>,
+    model: Option<String>,
 ) -> Result<String, String> {
     let agent = agent
         .as_deref()
@@ -1350,6 +1352,10 @@ async fn create_new_session(
     if !std::path::Path::new(cwd).is_dir() {
         return Err(format!("Not a directory: {}", cwd));
     }
+    let agents = state.agents();
+    let picked = model.as_deref().unwrap_or_default();
+    // Refused before the session is registered.
+    agents.with_model(agent, Default::default(), picked)?;
     let name = name.trim();
     let session_id = uuid::Uuid::now_v7().to_string();
 
@@ -1376,7 +1382,7 @@ async fn create_new_session(
     clash::infrastructure::hooks::save_session_name(&session_id, &derived_name, Some(cwd));
     clash::infrastructure::hooks::write_session_status(&session_id, "starting");
 
-    let launch = state.agents().fresh(agent, &session_id, cwd);
+    let launch = agents.with_model(agent, agents.fresh(agent, &session_id, cwd), picked)?;
     let mut control = state.control.lock().await;
     ensure_connected(&mut control).await;
     control
@@ -3113,6 +3119,7 @@ pub(crate) fn checkout_stage(
 
 /// Create a git worktree and spawn a new session in it — the TUI's
 /// worktree-spawn pipeline (worktree add -b <name> + register + daemon spawn).
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 async fn create_worktree_session(
     app: tauri::AppHandle,
@@ -3122,6 +3129,7 @@ async fn create_worktree_session(
     cols: u16,
     rows: u16,
     agent: Option<String>,
+    model: Option<String>,
 ) -> Result<String, String> {
     let agent = agent
         .as_deref()
@@ -3131,6 +3139,10 @@ async fn create_worktree_session(
     if name.is_empty() {
         return Err("Name is required".to_string());
     }
+    let agents = state.agents();
+    let picked = model.as_deref().unwrap_or_default();
+    // Refused before the worktree exists.
+    agents.with_model(agent, Default::default(), picked)?;
     let (wt_str, git_branch) = create_worktree(&app, &name, &project_path, &name).await?;
     launch_stage(&app, &name, "spawn", None);
 
@@ -3147,7 +3159,7 @@ async fn create_worktree_session(
     clash::infrastructure::hooks::save_session_name(&session_id, &name, Some(&wt_str));
     clash::infrastructure::hooks::write_session_status(&session_id, "starting");
 
-    let launch = state.agents().fresh(agent, &session_id, &wt_str);
+    let launch = agents.with_model(agent, agents.fresh(agent, &session_id, &wt_str), picked)?;
     let mut control = state.control.lock().await;
     ensure_connected(&mut control).await;
     control
@@ -4398,6 +4410,7 @@ fn main() {
             create_terminal,
             close_terminal,
             create_new_session,
+            conversation::agent_models,
             create_worktree_session,
             diff_dir,
             git_refs,

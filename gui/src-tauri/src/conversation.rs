@@ -390,6 +390,20 @@ pub(crate) async fn models(
     .await
 }
 
+/// The models a new session of `agent` can start on, *Default* (an empty
+/// value) first.
+#[tauri::command]
+pub(crate) async fn agent_models(
+    app: AppHandle,
+    agent: String,
+) -> Result<Vec<clash::application::harness::ModelOption>, String> {
+    crate::try_blocking(move || {
+        let kind = clash::domain::entities::AgentKind::parse(&agent);
+        Ok(app.state::<GuiState>().agents().models_of(kind))
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

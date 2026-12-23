@@ -54,6 +54,7 @@ pub fn parse_claude_models(out: &str) -> Vec<ModelOption> {
     let listed = answer
         .as_ref()
         .and_then(|v| v["response"]["response"]["models"].as_array());
+    let says_efforts = listed.is_some_and(|l| l.iter().any(|m| m["supportsEffort"] == true));
     for m in listed.into_iter().flatten() {
         let text = |k: &str| m[k].as_str().map(str::trim).filter(|s| !s.is_empty());
         let Some(value) = text("value").filter(|v| *v != "default") else {
@@ -63,7 +64,21 @@ pub fn parse_claude_models(out: &str) -> Vec<ModelOption> {
         if !plain_token(id) || models.iter().any(|o| o.value == id) {
             continue;
         }
-        models.push(model(id, text("displayName").unwrap_or(id), id));
+        let levels = m["supportedEffortLevels"].as_array();
+        models.push(ModelOption {
+            group: if m["overflow"] == true { "older" } else { "" }.into(),
+            efforts: says_efforts.then(|| {
+                let levels = levels.into_iter().flatten();
+                levels
+                    .filter_map(|l| l.as_str().map(str::to_string))
+                    .collect()
+            }),
+            ..model(
+                id,
+                text("displayName").unwrap_or(id),
+                text("description").unwrap_or(id),
+            )
+        });
     }
     models
 }
