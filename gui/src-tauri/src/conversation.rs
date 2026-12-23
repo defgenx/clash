@@ -246,6 +246,10 @@ pub(crate) async fn press(
 const MODE_SETTLE: std::time::Duration = std::time::Duration::from_millis(1500);
 const MODE_POLL: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// One switch at a time: the desktop's and the phone's presses on one session,
+/// interleaved, would each overshoot the other's mode.
+static MODE_SWITCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Switch the session to `mode` (a name of its console's `modes`) by pressing
 /// its mode key until the screen names it. Answers the mode it ends in, which
 /// is another one when this session does not offer `mode`. Each press is
@@ -277,6 +281,7 @@ pub(crate) async fn switch_mode(
         let (lines, _, _) = crate::watch_screen(session_id.to_string(), None, 0).await?;
         Ok::<_, String>(console(session.agent).mode_on_screen(&lines))
     };
+    let _one = MODE_SWITCH.lock().await;
     let mut seen: Vec<String> = now().await?.into_iter().collect();
     if seen.is_empty() {
         return Err("The session's screen does not show its mode".into());

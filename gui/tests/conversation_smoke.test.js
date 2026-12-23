@@ -926,6 +926,34 @@ test("the mode menu lists the agent's modes and switches straight to the one pic
   assert.ok(h.seen.toasts.includes("This session does not offer Plan: it is in Auto"), h.seen.toasts.join("|"));
 });
 
+test("a mode picked on a toggle command is never sent blind", async () => {
+  const modes = [
+    { name: "asks first", label: "Asks first" },
+    { name: "YOLO", label: "YOLO" },
+  ];
+  const caps = { ...REPORTED.hermes, mode: { ...REPORTED.hermes.mode, modes } };
+  // The chip read `shown`; the screen has moved on to `mode` by the pick.
+  const pick = async (shown, mode, want, queued = []) => {
+    let live = shown;
+    const h = await open({ session: { status: "Waiting", agent: "hermes" }, caps, replies: { conversation_screen: () => ({ prompt: null, hash: "1", mode: live }) } });
+    h.timers[0].fn();
+    await settle();
+    await settle();
+    h.sb.state.queued = { s1: queued };
+    const chip = descendants(h.root).find((e) => String(e.className || "").includes("conv-mode"));
+    await chip.onclick();
+    live = mode;
+    classed(h.root, "conv-pal-row")[want].onclick();
+    await settle();
+    await settle();
+    return [h.calls.filter(([c]) => c === "conversation_send").length, h.seen.toasts.join("|")];
+  };
+  assert.deepEqual(await pick(null, null, 0), [0, "The session's screen does not show its mode: nothing was changed"]);
+  assert.deepEqual(await pick("YOLO", "asks first", 0), [0, "Mode: Asks first"]);
+  assert.equal((await pick("YOLO", "YOLO", 0))[0], 1);
+  assert.deepEqual(await pick("YOLO", "YOLO", 0, ["/yolo"]), [0, "A mode change is already waiting for this session"]);
+});
+
 test("every agent's mode is switched by its own keys from the field, the way its console takes it", async () => {
   const shiftTab = { code: "Tab", shiftKey: true };
   const claude = await open({ session: { status: "Waiting", agent: "claude" } });

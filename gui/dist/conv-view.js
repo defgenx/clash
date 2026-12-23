@@ -1597,12 +1597,24 @@
     /// transcript last recorded.
     const convModeName = (ctl) => ctl.modeName || (ctl.data && ctl.data.mode) || "";
 
-    /// Switch to the picked mode. A console whose mode is a command toggles it.
+    /// Switch to the picked mode. A command toggles it, so it is sent only when
+    /// the screen names another mode and no toggle already waits: sent blind, it
+    /// could turn on the mode being left.
     async function convModeSend(ctl, row) {
       const mode = convCaps(ctl).mode;
       if (!mode || row.current) return;
-      if (mode.command) return convCycleMode(ctl);
       try {
+        if (mode.command) {
+          const screen = await invoke("conversation_screen", { sessionId: ctl.src.sessionId });
+          if (ctl.stopped) return;
+          const seen = String((screen && screen.mode) || "").slice(0, 40);
+          if (!seen) return flashToast("The session's screen does not show its mode: nothing was changed");
+          ctl.modeName = seen;
+          convLiveTick(ctl, Date.now());
+          if (queuedFor(ctl.src.sessionId).some((q) => String(q).trim() === `/${mode.command}`)) return flashToast("A mode change is already waiting for this session");
+          if (seen === row.value) return flashToast(modePicked(mode, row.value, seen));
+          return await convCycleMode(ctl);
+        }
         const now = await invoke("conversation_mode", { sessionId: ctl.src.sessionId, mode: row.value });
         if (ctl.stopped) return;
         ctl.modeName = String(now || "").slice(0, 40);

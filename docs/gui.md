@@ -1411,8 +1411,10 @@ inside the text cannot end the paste.
   Code only). A click lists the agent's modes (`ModeSwitch.modes`) and
   `conversation_mode(sessionId, mode)` goes to the one picked: it presses the
   mode key until the screen names it, and says so when a full turn did not
-  offer it (`press_mode_again`). The
-  agent's own keys switch it from the field while the chip is shown (the
+  offer it (`press_mode_again`), one switch at a time. Hermes' `/yolo` is a
+  toggle, so picking a mode sends it only after a fresh read of the screen
+  names the other one, and never while a `/yolo` already waits in the queue.
+  The agent's own keys switch it from the field while the chip is shown (the
   hints under the field name them); a switch by command on a working session
   waits in the prompt queue, and the toast says so. The frontend
   polls it about once a second while the session is prompting. Refused
