@@ -92,16 +92,23 @@ impl Agents {
     /// Blocking: a catalog may run its CLI.
     pub fn models(&self) -> crate::application::harness::ConfiguredModels {
         runtime::all()
-            .map(|r| {
-                let s = self.settings(r.kind());
-                let m = crate::application::harness::AgentModels {
-                    lead: s.lead.clone(),
-                    lead_setting: s.lead_setting,
-                    catalog: r.catalog(s),
-                };
-                (r.kind(), m)
-            })
+            .map(|r| (r.kind(), self.configured_models(r.kind())))
             .collect()
+    }
+
+    fn configured_models(&self, agent: AgentKind) -> crate::application::harness::AgentModels {
+        let s = self.settings(agent);
+        crate::application::harness::AgentModels {
+            lead: s.lead.clone(),
+            lead_setting: s.lead_setting,
+            catalog: runtime::of(agent).catalog(s),
+        }
+    }
+
+    /// The models `agent` can run, *Default* first; asks no other agent's CLI.
+    /// Blocking, as [`Self::models`].
+    pub fn models_of(&self, agent: AgentKind) -> Vec<crate::application::harness::ModelOption> {
+        crate::application::harness::of(agent).models(&self.configured_models(agent))
     }
 
     /// `agent`'s newest conversation of `id`, where a resume forks it.

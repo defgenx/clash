@@ -354,9 +354,9 @@ pub(crate) async fn commands(
 }
 
 /// The models a session's agent can be switched to from its prompt: the
-/// ones clash offers for that agent (`harness::keeper_options`), without the
+/// ones clash offers for that agent (`Agents::models_of`), without the
 /// "agent's default" entry. Empty for an agent with no model command.
-/// Asks OMP for its catalog, so it runs on the blocking pool.
+/// Asks the agent's CLI for its catalog, so it runs on the blocking pool.
 #[tauri::command]
 pub(crate) async fn conversation_models(
     app: AppHandle,
@@ -380,11 +380,9 @@ pub(crate) async fn models(
         {
             return Ok(Vec::new());
         }
-        Ok(crate::keepers::harness_options(&state)
-            .into_iter()
-            .find(|o| o.agent == kind.as_str())
-            .map(|o| o.models)
-            .unwrap_or_default()
+        Ok(state
+            .agents()
+            .models_of(kind)
             .into_iter()
             .filter(|m| !m.value.is_empty())
             .collect())
