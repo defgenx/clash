@@ -3,7 +3,7 @@
 //! daemon connection, prompt queue and attached terminals — plus the Tauri
 //! commands behind the ◉ Keepers view. Contract: `docs/keepers.md`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 use clash::application::harness;
@@ -173,6 +173,46 @@ pub(crate) async fn tick(
     {
         changed(app);
     }
+}
+
+/// A run this old when its keeper goes idle is not the turn that just ended.
+const RUN_FRESH_MS: i64 = 10 * 60 * 1000;
+
+/// Tell the phone what the turn that just ended for each keeper of `ids` left
+/// for the user (`web_push::keeper_notice`), once per run.
+pub(crate) fn notify_runs(app: &tauri::AppHandle, ids: Vec<String>, sessions: &[Session]) {
+    static TOLD: std::sync::Mutex<BTreeMap<String, (String, i64)>> =
+        std::sync::Mutex::new(BTreeMap::new());
+    if ids.is_empty() || !crate::push::wanted(app) {
+        return;
+    }
+    let (app, sessions) = (app.clone(), sessions.to_vec());
+    let dirs = TranscriptDirs::from_config(&app.state::<GuiState>().config.get());
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut notices = Vec::new();
+        for id in ids {
+            let Some(view) = driver::view(&store::root(), &dirs, &sessions, &id) else {
+                continue;
+            };
+            let Some(run) = view
+                .outcomes
+                .first()
+                .filter(|run| now_ms() - run.at < RUN_FRESH_MS)
+            else {
+                continue;
+            };
+            let Some(notice) =
+                clash::application::web_push::keeper_notice(&id, &view.keeper.name, run)
+            else {
+                continue;
+            };
+            let key = (run.call_id.clone(), run.started_at);
+            if TOLD.lock().unwrap().insert(id, key.clone()) != Some(key) {
+                notices.push(notice);
+            }
+        }
+        crate::push::send_all(&app, notices);
+    });
 }
 
 /// Running clash teams, after the keepers: members started and messages

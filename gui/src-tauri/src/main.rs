@@ -404,20 +404,37 @@ async fn list_sessions(
         .and_then(|w| w.is_focused().ok())
         .unwrap_or(false);
     let mut phone = Vec::new();
+    let mut keeper_runs = Vec::new();
+    // Sessions whose item is waiting for you: the item's own notice says so.
+    let handed_back: std::collections::HashSet<String> = state
+        .last_workflows
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|it| it.meta.status.needs_attention())
+        .filter_map(|it| {
+            let sid = it.meta.session_id.as_ref()?;
+            Some(it.session_rows.get(sid).unwrap_or(sid).clone())
+        })
+        .collect();
     {
         let mut prev_statuses = state.prev_statuses.lock().unwrap();
         for s in &sessions {
             let was = prev_statuses.get(s.id.as_str());
             if s.status.needs_attention() && was.is_some_and(|w| !w.needs_attention()) {
                 let name = s.display_name().to_string();
-                let keepers = s.keeper.is_some()
+                let quiet = s.keeper.is_some()
+                    || handed_back.contains(&s.id)
                     || s.started_by
                         .as_deref()
                         .is_some_and(|b| b.starts_with("keeper:"));
                 if !focused {
                     phone.extend(clash::application::web_push::session_notice(
-                        &s.id, &name, &s.status, keepers,
+                        &s.id, &name, &s.status, quiet,
                     ));
+                    if s.status == clash::domain::entities::SessionStatus::Waiting {
+                        keeper_runs.extend(s.keeper.clone());
+                    }
                 }
                 let _ = app.emit(
                     "session-attention",
@@ -441,6 +458,7 @@ async fn list_sessions(
         }
         *prev_statuses = sessions.iter().map(|s| (s.id.clone(), s.status)).collect();
         push::send_all(&app, std::mem::take(&mut phone));
+        keepers::notify_runs(&app, keeper_runs, &sessions);
         state
             .sampled_at
             .store(sampled_at, std::sync::atomic::Ordering::Relaxed);

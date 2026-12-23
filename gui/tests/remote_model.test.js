@@ -565,11 +565,15 @@ test("notifications are offered only where the page can receive them", () => {
   );
 });
 
-test("a push key decodes from base64url and a tap's hash names its session", () => {
+test("a push key decodes from base64url and a tap's hash names what it opens", () => {
   assert.deepEqual(Array.from(m.keyBytes("BP8")), [4, 255]);
   assert.deepEqual(Array.from(m.keyBytes("-_8")), [251, 255]);
-  assert.equal(m.openFromHash("#open=3f2a-b"), "3f2a-b");
-  assert.equal(m.openFromHash("#x=1&open=abc"), "abc");
+  assert.deepEqual(m.openFromHash("#open=3f2a-b"), { kind: "session", id: "3f2a-b" });
+  assert.deepEqual(m.openFromHash("#x=1&open=abc"), { kind: "session", id: "abc" });
+  assert.deepEqual(m.openFromHash("#keeper=ci"), { kind: "keeper", id: "ci" });
+  assert.deepEqual(m.openFromHash("#item=my%20app/fix-%C3%A9"), { kind: "item", key: "my app/fix-é" });
+  assert.equal(m.openFromHash("#item=app"), null);
+  assert.equal(m.openFromHash("#item=a%ZZ/b"), null);
   assert.equal(m.openFromHash("#open=<img>"), null);
   assert.equal(m.openFromHash(""), null);
 });

@@ -515,6 +515,13 @@ on the phone (tap the machine's name) and tap **🔔 Notifications → Turn on**
   front. A keeper's turns, and those of the sessions it started, end all
   day: they notify only for a question or an error. A tap opens that
   session on the phone.
+- **A keeper's result that needs you**: when its turn ends and that run left
+  something for you (*needs you* or failed), one notification says what, or
+  how many. A tap opens the keeper on them, to answer or mark done.
+- **A workflow item handed back**: a plan or a change ready for review, a
+  review round finished, a draft PR to validate. Only an agent's move
+  notifies, never your own click, and the agent's *finished its turn* is not
+  sent as well. A tap opens the item.
 - **Where it works**: Web Push needs a secure page. Open the page at an
   https address — `tailscale serve`, a Cloudflare or ngrok tunnel, or your
   own server (*From anywhere*) — not `http://<LAN address>`. On an iPhone or

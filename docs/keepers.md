@@ -366,7 +366,8 @@ work. Its sections:
 Keeper sessions are never listed under UNASSIGNED: you reach one through its
 keeper (**Open session**, or its row's menu). When a keeper finishes a turn, it
 shows up in the inbox and notifications the way every session does, which is
-how it reports back.
+how it reports back. On a phone, a finished run notifies only when it left a
+result that needs you ([remote.md → Notifications](remote.md#notifications)).
 
 ## Pausing and holding
 

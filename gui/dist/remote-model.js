@@ -292,10 +292,20 @@
     return Uint8Array.from(raw, (c) => c.charCodeAt(0));
   }
 
-  /// The session a notification's tap asks for (`#open=<id>`), or null.
+  /// What a notification's tap opens (`web_push.rs` writes the hash):
+  /// `#open=<session>`, `#keeper=<id>` or `#item=<project>/<slug>`, as
+  /// `{ kind: "session" | "keeper", id }` or `{ kind: "item", key }`; or null.
   function openFromHash(hash) {
-    const m = /(?:^#|&)open=([A-Za-z0-9._:-]{1,128})(?:&|$)/.exec(String(hash || ""));
-    return m ? m[1] : null;
+    const h = String(hash || "");
+    const m = /(?:^#|&)(open|keeper)=([A-Za-z0-9._:-]{1,128})(?:&|$)/.exec(h);
+    if (m) return { kind: m[1] === "open" ? "session" : "keeper", id: m[2] };
+    const it = /(?:^#|&)item=([A-Za-z0-9._%-]{1,600}\/[A-Za-z0-9._%-]{1,600})(?:&|$)/.exec(h);
+    if (!it) return null;
+    try {
+      return { kind: "item", key: it[1].split("/").map(decodeURIComponent).join("/") };
+    } catch (_) {
+      return null;
+    }
   }
 
   /// A tab named by the address (`#tab=<name>`: a home-screen shortcut), or null.

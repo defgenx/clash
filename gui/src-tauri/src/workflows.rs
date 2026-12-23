@@ -285,6 +285,11 @@ pub(crate) async fn list_workflow_items(
             } else {
                 ev.title.clone()
             };
+            if !focused {
+                let notice =
+                    clash::application::web_push::item_notice(&ev.project, &ev.slug, &title, what);
+                crate::push::send_all(&app, vec![notice]);
+            }
             if !focused
                 && state
                     .notify_enabled

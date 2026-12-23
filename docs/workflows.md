@@ -169,7 +169,8 @@ line's trimmed content (`line_hash`) when the diff moves between iterations,
 and is never dropped: one that cannot be placed lands in the orphan tray.
 Every clash command that changes an item first records its own write in the
 `AttentionLedger`, so only an *agent's* write produces a notification — the
-desktop one, and `workflows.notify_webhook`'s.
+desktop one, the phone's ([remote.md → Notifications](remote.md#notifications)),
+and `workflows.notify_webhook`'s.
 
 ## Statuses
 

@@ -16,6 +16,7 @@ pub use p256::SecretKey;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
+use crate::domain::activity::{Outcome as RunOutcome, RunResult};
 use crate::domain::entities::SessionStatus;
 
 const B64: base64::engine::GeneralPurpose = base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -111,19 +112,14 @@ pub fn subscription(
 
 /// The notice for a session that just reached `status`, if it is worth one:
 /// a question or approval waiting, an error, or a turn of yours that ended.
-/// A keeper's turns — and those of the sessions it started — end all day;
-/// their results reach you through the keeper, so only their questions and
-/// errors notify.
-pub fn session_notice(
-    id: &str,
-    name: &str,
-    status: &SessionStatus,
-    keepers: bool,
-) -> Option<Notice> {
+/// `quiet`: its turns' ends reach you another way (a keeper's and the sessions
+/// it started, through [`keeper_notice`]; a workflow agent handing its item
+/// back, through [`item_notice`]), so only its questions and errors notify.
+pub fn session_notice(id: &str, name: &str, status: &SessionStatus, quiet: bool) -> Option<Notice> {
     let body = match status {
         SessionStatus::Prompting => "is waiting for your answer",
         SessionStatus::Errored => "stopped with an error",
-        SessionStatus::Waiting if !keepers => "finished its turn",
+        SessionStatus::Waiting if !quiet => "finished its turn",
         _ => return None,
     };
     Some(Notice {
@@ -142,6 +138,58 @@ pub fn test_notice(host: &str) -> Notice {
         tag: "test".into(),
         url: "/remote/".into(),
     }
+}
+
+/// The notice for a keeper whose latest run left results that need you: what
+/// the first one is about, or how many. A tap opens the keeper on them.
+pub fn keeper_notice(id: &str, name: &str, run: &RunOutcome) -> Option<Notice> {
+    let needs: Vec<&RunResult> = run
+        .results
+        .iter()
+        .filter(|r| matches!(r.outcome.as_str(), "attention" | "failed"))
+        .collect();
+    let body = match needs.as_slice() {
+        [] => return None,
+        [r] => {
+            let thing = [&r.reference, &r.title, &r.kind]
+                .into_iter()
+                .find(|t| !t.is_empty())?;
+            let said = if r.summary.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", r.summary)
+            };
+            format!("needs you on {thing}{said}")
+        }
+        more => format!("{} results need you", more.len()),
+    };
+    Some(Notice {
+        title: clip(name, TITLE_MAX),
+        body: clip(&body, BODY_MAX),
+        tag: format!("keeper:{id}"),
+        url: format!("/remote/#keeper={}", in_hash(id)),
+    })
+}
+
+/// The notice for a workflow item an agent handed back: `what` is waiting.
+pub fn item_notice(project: &str, slug: &str, title: &str, what: &str) -> Notice {
+    let (p, s) = (in_hash(project), in_hash(slug));
+    Notice {
+        title: clip(title, TITLE_MAX),
+        body: what.to_string(),
+        tag: clip(&format!("item:{project}/{slug}"), TITLE_MAX),
+        url: format!("/remote/#item={p}/{s}"),
+    }
+}
+
+/// `s` percent-encoded for the page's hash (`remote-model.js` `openFromHash`).
+fn in_hash(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 /// A notice as the service worker reads it, clipped to fit one record.
@@ -425,6 +473,45 @@ mod tests {
         );
         assert_eq!(n(SessionStatus::Waiting, true), None);
         assert_eq!(n(SessionStatus::Thinking, false), None);
+    }
+
+    #[test]
+    fn a_keeper_run_notifies_only_for_what_needs_you() {
+        let result = |outcome: &str, reference: &str, summary: &str| RunResult {
+            reference: reference.into(),
+            outcome: outcome.into(),
+            summary: summary.into(),
+            ..Default::default()
+        };
+        let notice = |results: Vec<RunResult>| {
+            let run = RunOutcome {
+                results,
+                ..Default::default()
+            };
+            keeper_notice("ci", "CI watcher", &run)
+        };
+        assert_eq!(notice(vec![]), None);
+        assert_eq!(notice(vec![result("ok", "o/r#1", "")]), None);
+        let one = notice(vec![
+            result("ok", "o/r#1", ""),
+            result("attention", "o/r#2", "2 findings"),
+        ])
+        .unwrap();
+        assert_eq!(one.title, "CI watcher");
+        assert_eq!(one.body, "needs you on o/r#2: 2 findings");
+        assert_eq!(one.url, "/remote/#keeper=ci");
+        let two = notice(vec![
+            result("failed", "a", ""),
+            result("attention", "b", ""),
+        ]);
+        assert_eq!(two.unwrap().body, "2 results need you");
+    }
+
+    #[test]
+    fn an_item_notice_opens_the_item() {
+        let n = item_notice("my app", "fix-é", "Fix it", "plan ready for review");
+        assert_eq!(n.url, "/remote/#item=my%20app/fix-%C3%A9");
+        assert_eq!((&*n.title, &*n.body), ("Fix it", "plan ready for review"));
     }
 
     #[test]

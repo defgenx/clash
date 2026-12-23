@@ -53,7 +53,7 @@
       history.replaceState(null, "", location.pathname);
     } catch (_) {}
   }
-  // A notification's tap opens `#open=<id>`: that session, on this page's own machine.
+  // What a notification's tap opens (`openFromHash`), on this page's own machine.
   let pendingOpen = openFromHash(location.hash);
   if (pendingOpen) {
     try {
@@ -257,11 +257,21 @@
       hash: typeof r.body.hash === "string" && /^[0-9a-f]{1,32}$/.test(r.body.hash) ? r.body.hash : "",
       at: Date.now(),
     };
-    if (pendingOpen && m.url === location.origin && data.sessions.some((x) => x.id === pendingOpen)) {
-      const id = pendingOpen;
-      pendingOpen = null;
-      setTimeout(() => open({ kind: "session", id }), 0);
-    }
+    openPending();
+  }
+
+  /// Open what a notification named, once this machine's lists hold it.
+  function openPending() {
+    const p = pendingOpen;
+    if (!p || !data || data.url !== location.origin || selected !== location.origin) return;
+    const here = {
+      session: () => data.sessions.some((x) => x.id === p.id),
+      item: () => data.workflows.some((x) => `${x.project}/${x.slug}` === p.key),
+      keeper: () => keeperViews().some((x) => x.keeper.id === p.id),
+    }[p.kind]();
+    if (!here) return;
+    pendingOpen = null;
+    setTimeout(() => (p.kind === "keeper" ? openKeeper(p.id, "needs") : open(p)), 0);
   }
 
   async function pollSelected() {
@@ -659,12 +669,13 @@
 
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.addEventListener("message", (e) => {
-      const id = e.data && typeof e.data.clashOpen === "string" ? openFromHash(new URL(e.data.clashOpen).hash) : null;
-      if (!id) return;
-      if (selected !== location.origin && ownMachine()) {
-        pendingOpen = id;
-        switchTo(location.origin);
-      } else open({ kind: "session", id });
+      const to = e.data && typeof e.data.clashOpen === "string" ? openFromHash(new URL(e.data.clashOpen).hash) : null;
+      if (!to) return;
+      pendingOpen = to;
+      if (selected !== location.origin && ownMachine()) return switchTo(location.origin);
+      openPending();
+      // Newer than the lists held: the next answer opens it.
+      if (pendingOpen) tick();
     });
   }
 
@@ -3646,6 +3657,7 @@
     if (!m) return;
     const r = await call(m, "/api/keepers");
     if (r.ok && r.body) keepers = { url: m.url, settings: r.body.settings || {}, keepers: Array.isArray(r.body.keepers) ? r.body.keepers : [], installed: Array.isArray(r.body.installed) ? r.body.installed : [] };
+    openPending();
   }
 
   /// The selected machine's keepers ([] until its list arrived).
