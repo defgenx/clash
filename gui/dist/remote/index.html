@@ -211,6 +211,7 @@
   .r-btn.wide { width: 100%; }
   .r-btn:disabled { opacity: 0.45; }
   .r-btn.armed, .wf-decision-option.armed { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .wf-decision-option.armed code, .wf-decision-option.armed .wf-chip { background: none; border-color: currentColor; color: inherit; }
   .r-btn.danger.armed { background: var(--red); border-color: var(--red); color: var(--on-accent); }
   .r-btn.hidden { display: none; }
 
@@ -501,9 +502,9 @@
   body.remote .wf-dec-head { margin: 10px 12px 0; }
   body.remote .wf-decisions { margin: 10px 12px 16px; }
   .wf-decisions > .r-card { margin: 0; }
-  body.remote .wf-decision-option { width: 100%; text-align: left; flex-wrap: wrap; }
+  .wf-decisions .wf-decision-option { width: 100%; text-align: left; flex-wrap: wrap; }
   /* The words take the row; the badges follow, or go under them. */
-  body.remote .wf-decision-option-text { flex: 1 1 calc(100% - 30px); }
+  .wf-decisions .wf-decision-option-text { flex: 1 1 calc(100% - 30px); }
   .wf-decision-meta code, .r-row-main code { padding: 0 3px; border-radius: 3px; background: var(--bg-raised); font-size: 0.9em; }
   body.remote .wf-inline-actions { display: flex; gap: 8px; flex-wrap: wrap; }
   body.remote .wf-inline-actions button { min-height: 40px; }

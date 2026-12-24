@@ -226,3 +226,15 @@ test("the browser build publishes one namespace", () => {
   assert.deepEqual(Object.keys(window), ["RemoteWf"]);
   assert.equal(typeof window.RemoteWf.itemActions, "function");
 });
+
+test("the phone's page: a tap paints at once, and an unsent answer is kept", () => {
+  const src = fs.readFileSync(path.join(__dirname, "../dist/remote/remote.js"), "utf8");
+  // An emptied pane waiting for a glide to stop is a blank page.
+  assert.match(src, /const holds = \(host, now\) => !now && host\.hasChildNodes\(\) && interacting\(\);/);
+  // A phone's button leaves the focus in the field: an answered question must still go.
+  assert.match(src, /if \(\(typingHere && !now\) \|\|/);
+  // A poll replaces the item a card was drawn with: the answer goes on the shown one.
+  assert.equal(src.match(/keepDecisions\(item, r\.body\)/g).length, 3);
+  assert.doesNotMatch(src, /item\.decisions = r\.body/);
+  assert.match(src, /ta\.value = answers\.get\(draftKey\(d\.id\)\)/);
+});

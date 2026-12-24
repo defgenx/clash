@@ -800,6 +800,9 @@
   let scrolledAt = 0;
   let settle = 0;
   const interacting = () => touching || performance.now() - scrolledAt < 450;
+  /// A poll's repaint of `host` waits for the finger. An emptied pane has
+  /// nothing under the finger, and `now` is the user's own tap: both paint.
+  const holds = (host, now) => !now && host.hasChildNodes() && interacting();
   function repaintWhenStill() {
     clearTimeout(settle);
     settle = setTimeout(() => (interacting() ? repaintWhenStill() : renderView(false)), 250);
@@ -887,7 +890,7 @@
         listHost._built = null;
         listHost.scrollTop = 0;
       }
-      if (!now && list !== "pairing" && interacting()) repaintWhenStill();
+      if (list !== "pairing" && holds(listHost, now)) repaintWhenStill();
       else if (list === "pairing") renderPairing(listHost);
       else if (list === "inbox") renderInbox(listHost);
       else if (list === "sessions") renderSessions(listHost);
@@ -911,7 +914,7 @@
       if (view.kind === "session") buildSession(detailHost);
       else if (!deep) detailHost.append(nothingOpen());
     }
-    if (view.kind === "item" && (now || !interacting())) renderItem(detailHost);
+    if (view.kind === "item" && !holds(detailHost, now)) renderItem(detailHost, now);
     else if (view.kind === "item") repaintWhenStill();
     else if (view.kind === "session") renderSession();
     measureBottom();
@@ -1156,7 +1159,7 @@
       const r = await call(current(), decisionPath({ project: op.project, slug: op.slug }, op.id), { answer: op.answer });
       if (!r.ok) throw r.message || actionError(r.status);
       const item = data && data.workflows.find((i) => i.project === op.project && i.slug === op.slug);
-      if (item) item.decisions = r.body;
+      if (item) keepDecisions(item, r.body);
     },
     session: async (what, id) => {
       const r = await call(current(), sessionPath(what, id), {}, 20000);
@@ -3124,7 +3127,7 @@
   let itemTabFor = ""; // the item itemTab was picked on
   let docPick = ""; // the document the Docs tab shows
 
-  function renderItem(host) {
+  function renderItem(host, now) {
     if (itemTabFor !== view.key) {
       itemTabFor = view.key;
       itemTab = "overview";
@@ -3141,7 +3144,7 @@
     const agentListed = !!(agent && data.sessions.some((s) => s.id === agent));
     const doc = docState(item);
     const key = JSON.stringify([view.key, item, itemError, itemTab, doc && [doc.name, doc.at, doc.error, doc.loading], agentListed, data.allow], stable);
-    if (typingHere || (key === itemKey && host.firstChild)) return;
+    if ((typingHere && !now) || (key === itemKey && host.firstChild)) return;
     const fresh = !host.firstChild;
     itemKey = key;
     const scroll = host.scrollTop;
@@ -3267,21 +3270,28 @@
     return b;
   }
 
+  /// The first tap on `b` arms it and says so; true on the second, in time.
+  function confirmTap(b, id) {
+    const step = tapButton({ confirm: true }, armed, id, Date.now());
+    armed = step.armed;
+    if (step.do !== "arm") return true;
+    buzz(10);
+    b.classList.add("armed");
+    const choice = b.querySelector(".wf-decision-option-text");
+    const label = choice || b;
+    const words = [...label.childNodes];
+    if (choice) choice.prepend("Tap again: ");
+    else b.textContent = b.classList.contains("sm") ? "Tap again" : "Tap again to confirm";
+    setTimeout(() => {
+      b.classList.remove("armed");
+      label.replaceChildren(...words);
+    }, ARM_MS);
+    return false;
+  }
+
   /// Post one op; the first tap arms, the second sends. The server decides.
   async function runOp(item, op, done, b, armId, onError) {
-    const step = tapButton({ confirm: true }, armed, `wf-${view.key}-${armId}`, Date.now());
-    armed = step.armed;
-    if (step.do === "arm") {
-      buzz(10);
-      b.classList.add("armed");
-      const label = b.textContent;
-      b.textContent = "Tap again to confirm";
-      setTimeout(() => {
-        b.classList.remove("armed");
-        b.textContent = label;
-      }, ARM_MS);
-      return false;
-    }
+    if (!confirmTap(b, `wf-${view.key}-${armId}`)) return false;
     const m = current();
     if (!m) return false;
     b.disabled = true;
@@ -3300,7 +3310,7 @@
       buzz(30);
     }
     itemKey = "";
-    render();
+    renderView(false, true);
     return !!r.ok;
   }
 
@@ -3662,7 +3672,7 @@
     const head =
       `<base href="about:srcdoc"><meta name="clash-explain" content="1"><meta charset="utf-8">` +
       `<meta name="viewport" content="width=device-width, initial-scale=1">` +
-      `<style>:root{color-scheme:${dark ? "dark" : "light"}}body{margin:0;padding:14px;background:${v("--bg-sidebar", "#111")};color:${v("--fg", "#eee")};` +
+      `<style>:root{color-scheme:${dark ? "dark" : "light"};overflow:auto hidden!important}body{margin:0;padding:14px;background:${v("--bg-sidebar", "#111")};color:${v("--fg", "#eee")};` +
       `font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}a{color:${v("--accent", "#4a9")}}` +
       `svg{max-width:100%;height:auto}pre{overflow-x:auto}table{border-collapse:collapse}` +
       `td,th{border:1px solid ${v("--border", "#333")};padding:4px 8px}` +
@@ -4585,25 +4595,20 @@
   }
 
   async function takeJev(item, picks, b) {
-    const step = tapButton({ confirm: true }, armed, `jev-${item.project}/${item.slug}`, Date.now());
-    armed = step.armed;
-    if (step.do === "arm") {
-      buzz(10);
-      b.classList.add("armed");
-      setTimeout(() => b.classList.remove("armed"), ARM_MS);
-      return;
-    }
+    if (!confirmTap(b, `jev-${item.project}/${item.slug}`)) return;
     const m = current();
     if (!m) return;
+    b.disabled = true;
     let saved = 0;
     itemError = "";
     for (const p of picks) {
       const r = await call(m, decisionPath(item, p.id), { answer: p.answer });
       if (!r.ok) {
         itemError = r.status === 404 ? "That workflow item is gone." : actionError(r.status);
+        flash(itemError);
         break;
       }
-      item.decisions = r.body;
+      keepDecisions(item, r.body);
       saved += 1;
     }
     if (saved) {
@@ -4615,6 +4620,18 @@
   }
 
   const decisionPath = (item, id) => itemPath(item, `decisions/${encodeURIComponent(id)}`);
+
+  /// Show `decisions` before the next poll. Every poll brings a new copy of
+  /// the item, so the one a card was drawn with may no longer be shown.
+  function keepDecisions(item, decisions) {
+    item.decisions = decisions;
+    const shown = findItem(`${item.project}/${item.slug}`);
+    if (shown) shown.decisions = decisions;
+  }
+
+  // Answers being written, kept across repaints until sent.
+  const answers = new Map();
+  const draftKey = (id) => `${view.key} ${id}`;
 
   function openCard(item, d, iteration, jev) {
     const card = el("section", "wf-decision open");
@@ -4645,9 +4662,11 @@
     const ta = el("textarea");
     ta.rows = 2;
     ta.placeholder = d.options.length ? "Or answer in your own words…" : "Your answer…";
+    ta.value = answers.get(draftKey(d.id)) || "";
+    ta.oninput = () => answers.set(draftKey(d.id), ta.value);
     free.append(ta);
     const actions = el("div", "wf-inline-actions");
-    const own = button("Answer", "r-btn sm primary", (e) => ta.value.trim() && answer(ta.value.trim(), e.currentTarget));
+    const own = button("Answer", "r-btn sm primary", (e) => (ta.value.trim() ? answer(ta.value.trim(), e.currentTarget) : ta.focus()));
     const leave = button("Let the agent decide", "r-btn sm", (e) => answer(AGENT_DECIDES, e.currentTarget));
     const drop = button("Drop", "r-btn sm ghost danger", (e) => runOp(item, { op: "drop-decision", id: d.id }, `${d.id} dropped`, e.currentTarget, `drop-${d.id}`));
     drop.disabled = !actionsOn();
@@ -4658,25 +4677,20 @@
 
   /// Answer a decision — the second tap sends, like every answer here.
   async function decide(item, id, answer, b) {
-    const armId = `dec-${id}-${answer}`;
-    const step = tapButton({ confirm: true }, armed, armId, Date.now());
-    armed = step.armed;
-    if (step.do === "arm") {
-      buzz(10);
-      b.classList.add("armed");
-      setTimeout(() => b.classList.remove("armed"), ARM_MS);
-      return;
-    }
+    if (!confirmTap(b, `dec-${view.key}-${id}-${answer}`)) return;
     const m = current();
     if (!m) return;
+    b.disabled = true;
     const r = await call(m, decisionPath(item, id), { answer });
     if (r.ok) {
-      item.decisions = r.body;
+      keepDecisions(item, r.body);
+      answers.delete(draftKey(id));
       itemError = "";
       buzz(15);
       flash(`${id} answered`);
     } else {
       itemError = r.status === 404 ? "That workflow item is gone." : actionError(r.status);
+      flash(itemError); // the page's own line is above the questions, out of sight
     }
     itemKey = "";
     renderView(false, true);
