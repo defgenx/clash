@@ -713,7 +713,12 @@ mod tests {
         let asked: serde_json::Value = serde_json::from_str(&gateway.join().unwrap()).unwrap();
         assert_eq!(asked["verb"], "reload-plugins");
         assert_eq!(asked["params"]["home"], home.to_str().unwrap());
-        assert_eq!(reload_plugins(home, t), Ok(false), "its socket left behind");
+        // A child another test is forking may hold the listener a moment longer.
+        let gone = (0..100).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            reload_plugins(home, std::time::Duration::from_millis(200)) == Ok(false)
+        });
+        assert!(gone, "its socket left behind");
 
         // A long home: the socket is where the pointer says. An older Hermes
         // does not know the request.
