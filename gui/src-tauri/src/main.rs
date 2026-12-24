@@ -1979,6 +1979,9 @@ enum WatchRoot {
     /// A session store's directory (`SessionStore::root`). Invalidates the
     /// rows its writes change.
     Sessions,
+    /// The status files. Emits `statuses-changed` so the list refreshes now
+    /// rather than at its next poll.
+    Statuses,
     /// The scratch tree. Emits `scratch-changed` so the notes tree re-lists.
     Scratch,
     /// The workflows root. Emits `workflows-changed`.
@@ -2000,23 +2003,22 @@ fn rebuild_watcher(app: &tauri::AppHandle) {
     let scratch = state.backend.scratch_dir();
     let workflows = state.backend.workflows_dir();
     let config_dir = state.config.watch_dir();
-    // Created if missing — the underlying watcher skips paths that don't exist,
-    // so a fresh install would otherwise go unwatched until the next launch.
-    for dir in [&scratch, &workflows, &config_dir] {
+    let statuses = clash::infrastructure::hooks::status_dir();
+    // Created if missing: a path that doesn't exist is not watched.
+    for dir in [&statuses, &scratch, &workflows, &config_dir] {
         let _ = std::fs::create_dir_all(dir);
     }
 
     let mut roots = vec![
+        (WatchRoot::Statuses, statuses),
         (WatchRoot::Scratch, scratch),
         (WatchRoot::Workflows, workflows),
         (WatchRoot::Config, config_dir),
     ];
-    // Only when omp is installed: watching it must not create `~/.omp`.
-    // Only the stores' directories that exist: watching one must not create it.
+    // Never created: `~/.omp` is omp's to make. `watch_the_watcher` picks up
+    // one that appears later.
     for root in state.backend.session_roots() {
-        if root.is_dir() {
-            roots.push((WatchRoot::Sessions, root));
-        }
+        roots.push((WatchRoot::Sessions, root));
     }
 
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(WatchRoot, Vec<PathBuf>)>();
@@ -2027,6 +2029,7 @@ fn rebuild_watcher(app: &tauri::AppHandle) {
 
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
+        let mut seen = clash::infrastructure::hooks::SeenStatuses::default();
         while let Some((root, paths)) = rx.recv().await {
             let state = handle.state::<GuiState>();
             match root {
@@ -2034,6 +2037,11 @@ fn rebuild_watcher(app: &tauri::AppHandle) {
                     // Each store reads only the writes that change a row: tool
                     // results, memory files and omp's lock files dirty nothing.
                     state.backend.invalidate_session_cache(&paths);
+                }
+                WatchRoot::Statuses => {
+                    if seen.changed(&paths) {
+                        let _ = handle.emit("statuses-changed", ());
+                    }
                 }
                 WatchRoot::Scratch => {
                     let _ = handle.emit("scratch-changed", ());
@@ -2076,6 +2084,35 @@ fn rebuild_watcher(app: &tauri::AppHandle) {
     });
 
     *state.watcher.lock().unwrap() = watcher;
+}
+
+/// Keep the watcher running for as long as the app does: check it, and when it
+/// no longer reports, rebuild it and read again what it may have missed.
+fn watch_the_watcher(app: tauri::AppHandle) {
+    use clash::infrastructure::fs::watcher::check_interval;
+    std::thread::spawn(move || {
+        let mut failures = 0;
+        loop {
+            std::thread::sleep(check_interval(failures));
+            let state = app.state::<GuiState>();
+            let checked = match state.watcher.lock().unwrap().as_mut() {
+                Some(watcher) => watcher.check(),
+                None => Err("it did not start".to_string()),
+            };
+            let Err(why) = checked else {
+                failures = 0;
+                continue;
+            };
+            failures += 1;
+            tracing::warn!("FS watcher restarted: {why}");
+            rebuild_watcher(&app);
+            state.backend.invalidate_session_cache_all();
+            emit_config_reload(&app);
+            let _ = app.emit("statuses-changed", ());
+            let _ = app.emit("scratch-changed", ());
+            let _ = app.emit("workflows-changed", serde_json::json!({ "all": true }));
+        }
+    });
 }
 
 /// Reload `config.toml` and tell the frontend exactly what changed.
@@ -4323,11 +4360,14 @@ fn main() {
             //     created during this launch never gain their disk metadata
             //     (encoded project dir, summary), so conversation and subagent
             //     lookups resolve to a non-existent path.
+            //   ~/.clash/status     → `statuses-changed`, so a session's new
+            //     status shows without waiting for the next poll.
             //   scratch, workflows  → `scratch-changed` / `workflows-changed`, so
             //     the notes tree and workflow board follow external edits.
             //   the config dir      → live config reload.
             // Rebuilt when a directory is repointed in Settings.
             rebuild_watcher(app.handle());
+            watch_the_watcher(app.handle().clone());
             // The phone remote (docs/remote.md): off unless `remote.enabled`.
             remote::mark_started();
             remote::apply(app.handle());

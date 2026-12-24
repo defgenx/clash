@@ -437,6 +437,28 @@ fn parse_status(content: &str) -> Option<(String, SessionStatus)> {
     Some((id.to_string(), status))
 }
 
+/// The statuses last seen by a watcher of [`status_dir`]. An agent writes the
+/// same status again after every tool call, which changes nothing.
+#[derive(Default)]
+pub struct SeenStatuses(HashMap<String, SessionStatus>);
+
+impl SeenStatuses {
+    /// Whether the files written at `paths` give a session another status.
+    pub fn changed(&mut self, paths: &[PathBuf]) -> bool {
+        let mut changed = false;
+        for path in paths {
+            let Some((id, status)) = std::fs::read_to_string(path)
+                .ok()
+                .and_then(|content| parse_status(&content))
+            else {
+                continue;
+            };
+            changed |= self.0.insert(id, status) != Some(status);
+        }
+        changed
+    }
+}
+
 /// Marker file name for sessions stashed during quit.
 /// Written atomically before process termination so that startup can trust it
 /// even if dying Claude processes overwrite the status files.
@@ -766,6 +788,21 @@ mod tests {
 
         // Cleanup
         let _ = std::fs::remove_file(status_dir.join(&test_id));
+    }
+
+    #[test]
+    fn a_status_written_again_is_no_change() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("s1");
+        let write = |status: &str| {
+            let json = format!(r#"{{"status":"{status}","session_id":"s1"}}"#);
+            std::fs::write(&path, json).unwrap();
+            [path.clone(), dir.path().join(".tmp.gone")]
+        };
+        let mut seen = SeenStatuses::default();
+        assert!(seen.changed(&write("thinking")));
+        assert!(!seen.changed(&write("thinking")));
+        assert!(seen.changed(&write("waiting")));
     }
 
     #[test]

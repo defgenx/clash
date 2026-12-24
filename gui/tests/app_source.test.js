@@ -1654,3 +1654,27 @@ test("no animated theme draws a picture", () => {
     for (const [, h] of l.matchAll(/ \/ [\d.]+% ([\d.]+)%/g)) assert.ok(["25", "12.5"].includes(h), `${h}% tile in ${l.slice(0, 60)}`);
   }
 });
+
+test("a status change refreshes the list at once, spaced from the last refresh", () => {
+  const decls = APP.slice(APP.indexOf("const LIVE_REFRESH_GAP_MS"), APP.indexOf("function refreshSessionsLive("));
+  const run = new Function(
+    "sessionRefreshAt", "Date", "setTimeout", "refreshSessions",
+    `${decls}${extractFunction(APP, "refreshSessionsLive")}\nreturn refreshSessionsLive;`,
+  );
+  const waits = (last) => {
+    const timers = [];
+    let refreshed = 0;
+    const live = run(last, { now: () => 10000 }, (fn, ms) => timers.push({ fn, ms }), () => refreshed++);
+    live();
+    live(); // a burst is one refresh
+    assert.equal(timers.length, 1);
+    timers[0].fn();
+    assert.equal(refreshed, 1);
+    live();
+    assert.equal(timers.length, 2, "the next change is followed too");
+    return timers[0].ms;
+  };
+  assert.equal(waits(8000), 0);
+  // Longer than MIN_SAMPLE_GAP_MS (main.rs), or a queued prompt never leaves.
+  assert.ok(waits(10000) > 1000);
+});

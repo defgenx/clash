@@ -638,6 +638,7 @@ function startRename(id) {
 // scanning is folded into a single follow-up instead of queueing behind it.
 let sessionRefreshRunning = false;
 let sessionRefreshAgain = false;
+let sessionRefreshAt = 0;
 async function refreshSessions() {
   if (sessionRefreshRunning) {
     sessionRefreshAgain = true;
@@ -647,11 +648,26 @@ async function refreshSessions() {
   try {
     do {
       sessionRefreshAgain = false;
+      sessionRefreshAt = Date.now();
       await refreshSessionsOnce();
     } while (sessionRefreshAgain);
   } finally {
     sessionRefreshRunning = false;
   }
+}
+
+// A status file changed: refresh now, but not within this long of the last
+// refresh. A queued prompt is delivered only between two refreshes spaced by
+// MIN_SAMPLE_GAP_MS (main.rs), so closer ones would hold it back.
+const LIVE_REFRESH_GAP_MS = 1100;
+let liveRefresh = null;
+function refreshSessionsLive() {
+  if (liveRefresh) return;
+  const wait = Math.max(0, sessionRefreshAt + LIVE_REFRESH_GAP_MS - Date.now());
+  liveRefresh = setTimeout(() => {
+    liveRefresh = null;
+    refreshSessions();
+  }, wait);
 }
 
 /// Everything `renderSidebar` reads. A refresh whose key is unchanged skips

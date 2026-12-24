@@ -336,6 +336,7 @@ async function pumpPtyOutput() {
 }
 pumpPtyOutput();
 
+listen("statuses-changed", refreshSessionsLive);
 listen("session-attention", (event) => {
   const { session_id } = event.payload;
   // Badge unless the session is in a visible pane of the active workspace

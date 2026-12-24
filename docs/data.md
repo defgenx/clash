@@ -42,6 +42,7 @@ clash maintains its own state in `~/.clash/`, and nothing of its own under
 ├── hooks/settings.json                # Hook registration, passed to `claude --settings`
 ├── hooks/omp-status.js                # OMP status extension, loaded with `omp -e`
 ├── status/{session-id}                # Instant status from hooks
+├── watch/probe                        # Written to check that the file watcher still reports
 ├── names/{session-id}                 # Session display names
 ├── project-names/{encoded-cwd}        # Project-to-name mapping
 ├── sessions.json                      # Session registry (+ sessions.json.bak)

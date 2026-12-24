@@ -124,6 +124,13 @@ cheap: a busy project holds a hundred transcripts, and agents write tool
 results constantly, so answering any non-transcript write with a rescan of
 every project costs a full scan per tool call.
 
+The GUI refreshes the list when a status file changes (`statuses-changed`),
+besides its regular poll. An agent rewrites the same status after every tool
+call, so only another status counts (`SeenStatuses`), and such a refresh keeps
+1.1 s from the previous one (`refreshSessionsLive`): a queued follow-up needs
+two refreshes at least 1 s apart. In the TUI a write under `~/.clash` drops the
+cached registry, never the cached rows.
+
 The status and name files (`~/.clash/status`, `~/.clash/names`) pile up, one
 per session ever run, so they go through `DirCache` (`infrastructure/fs/dir_cache.rs`):
 an unchanged directory is not listed, and in a changed one only the files whose

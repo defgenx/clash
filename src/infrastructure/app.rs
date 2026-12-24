@@ -22,7 +22,7 @@ use crate::domain::ports::DataRepository;
 use crate::infrastructure::daemon::client::DaemonClient;
 use crate::infrastructure::event::{Event, EventLoop};
 use crate::infrastructure::fs::backend::FsBackend;
-use crate::infrastructure::fs::watcher::FsWatcher;
+use crate::infrastructure::fs::watcher::{check_interval, FsWatcher};
 use crate::infrastructure::session_ops;
 use tokio::sync::mpsc;
 
@@ -52,6 +52,30 @@ fn ui_state_path() -> PathBuf {
     crate::infrastructure::config::Config::clash_data_dir().join("ui_state.json")
 }
 
+/// Watch every directory the TUI follows: the session stores, scratch, the
+/// status files, clash's own and the config's. Those clash owns are created,
+/// since a missing one is not watched.
+fn start_watcher(
+    backend: &FsBackend,
+    config: &crate::infrastructure::config::ConfigHandle,
+    events: tokio::sync::mpsc::UnboundedSender<Vec<PathBuf>>,
+) -> Option<FsWatcher> {
+    let own = [
+        backend.scratch_dir(),
+        crate::infrastructure::hooks::status_dir(),
+        crate::infrastructure::hooks::registry::RegistryCache::watched_path(),
+        config.watch_dir(),
+    ];
+    for dir in &own {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let mut paths = backend.session_roots();
+    paths.extend(own);
+    FsWatcher::new(&paths, events, config.get().debounce())
+        .map_err(|e| tracing::warn!("FS watcher unavailable: {e}"))
+        .ok()
+}
+
 /// Main application coordinator.
 pub struct App {
     state: AppState,
@@ -61,7 +85,12 @@ pub struct App {
     /// The shared config view. A handle rather than an owned `Config` so a
     /// live reload is observed here and everywhere else at once.
     config: crate::infrastructure::config::ConfigHandle,
-    _watcher: Option<FsWatcher>,
+    /// `None` when it could not start; checked and rebuilt by `check_watcher`.
+    watcher: Option<FsWatcher>,
+    /// Failed checks of `watcher` in a row, and when the next one is due.
+    watcher_failures: u32,
+    watcher_check_at: Instant,
+    fs_event_tx: tokio::sync::mpsc::UnboundedSender<Vec<PathBuf>>,
     fs_event_rx: Option<tokio::sync::mpsc::UnboundedReceiver<Vec<PathBuf>>>,
     daemon: DaemonClient,
     ext_open_times: HashMap<String, Instant>,
@@ -168,27 +197,7 @@ impl App {
         });
 
         let (fs_tx, fs_rx) = tokio::sync::mpsc::unbounded_channel();
-        let status_dir = crate::infrastructure::hooks::status_dir();
-        // Ensure the scratch dir exists so the watcher attaches from the first
-        // launch (FsWatcher skips non-existent paths) — mirrors the GUI's
-        // start_scratch_watcher. Uses the effective dir (config override
-        // applied above), so a custom `scratch_dir` is watched too.
-        let scratch_dir = backend.scratch_dir();
-        let _ = std::fs::create_dir_all(&scratch_dir);
-        // The config directory is a watch root too, so an edit to config.toml
-        // (by hand, by the GUI, or by another instance) live-reloads here
-        // instead of needing a restart. Created first because FsWatcher skips
-        // paths that don't exist yet.
-        let config_dir = config.watch_dir();
-        let _ = std::fs::create_dir_all(&config_dir);
-        let mut watch_paths = backend.session_roots();
-        watch_paths.extend([
-            scratch_dir,
-            status_dir,
-            crate::infrastructure::hooks::registry::RegistryCache::watched_path(),
-            config_dir,
-        ]);
-        let watcher = FsWatcher::new(&watch_paths, fs_tx, settings.debounce()).ok();
+        let watcher = start_watcher(&backend, &config, fs_tx.clone());
 
         let mut state = AppState::new();
         state.default_cwd = std::env::current_dir()
@@ -256,7 +265,10 @@ impl App {
             backend,
             agents,
             config,
-            _watcher: watcher,
+            watcher,
+            watcher_failures: 0,
+            watcher_check_at: Instant::now() + check_interval(0),
+            fs_event_tx: fs_tx,
             fs_event_rx: Some(fs_rx),
             daemon,
             ext_open_times: HashMap::new(),
@@ -400,6 +412,34 @@ impl App {
         FsWatcher::is_child_of(path, &self.config.watch_dir())
     }
 
+    /// Rebuild the watcher when it no longer reports, and read again what it
+    /// may have missed.
+    fn check_watcher(&mut self) {
+        if Instant::now() < self.watcher_check_at {
+            return;
+        }
+        let checked = match self.watcher.as_mut() {
+            Some(watcher) => watcher.check(),
+            None => Err("it did not start".to_string()),
+        };
+        match checked {
+            Ok(()) => self.watcher_failures = 0,
+            Err(why) => {
+                self.watcher_failures += 1;
+                tracing::warn!("FS watcher restarted: {why}");
+                self.watcher = start_watcher(&self.backend, &self.config, self.fs_event_tx.clone());
+                self.backend.invalidate_session_cache_all();
+                self.registry_cache.invalidate();
+                self.reload_config();
+                if let Err(e) = self.state.store.refresh_scratch_notes(&self.backend) {
+                    tracing::warn!("Scratch refresh failed: {}", e);
+                }
+                self.needs_redraw = true;
+            }
+        }
+        self.watcher_check_at = Instant::now() + check_interval(self.watcher_failures);
+    }
+
     /// Run the main event loop.
     ///
     /// When a session attach is requested, the event loop is fully torn down
@@ -482,6 +522,7 @@ impl App {
                     let mut needs_full_refresh = false;
                     let mut needs_scratch_refresh = false;
                     let mut needs_config_reload = false;
+                    let own_dir = crate::infrastructure::config::Config::clash_data_dir();
                     let mut changed_jsonl_paths: Vec<std::path::PathBuf> = Vec::new();
                     let scratch_dir = self.backend.scratch_dir();
                     while let Ok(paths) = rx.try_recv() {
@@ -508,6 +549,11 @@ impl App {
                                 // scratch note may end in `.jsonl` and must not be
                                 // mistaken for a session log).
                                 needs_scratch_refresh = true;
+                            } else if p.starts_with(&own_dir) {
+                                // clash's own files hold no transcript: the
+                                // cached rows stay good.
+                                self.registry_cache.invalidate();
+                                self.needs_redraw = true;
                             } else if p.extension().and_then(|e| e.to_str()) == Some("jsonl") {
                                 changed_jsonl_paths.push(p.clone());
                             } else if !self.is_config_sibling(p) {
@@ -1040,6 +1086,7 @@ impl App {
             &mut self.state,
             Action::Ui(crate::application::actions::UiAction::Tick),
         );
+        self.check_watcher();
         // Refresh sessions every ~500ms (50 ticks) on session-related views.
         // Also refresh during shutdown to detect dead sessions regardless of view.
         let is_shutting_down = self.state.shutting_down.is_some();

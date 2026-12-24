@@ -122,7 +122,8 @@ Each one fails silently or far from its cause.
 ### File watching
 
 - **The GUI has one `RoutedWatcher`** (`src/infrastructure/fs/watcher.rs`) over
-  every session store's root, scratch, workflows and the config dir, routing
+  every session store's root, the status files, scratch, workflows and the
+  config dir, routing
   each batch to its root by longest-prefix match, so a scratch dir nested
   under the Claude data dir is not also read as a session change. One watcher
   means one debounce window, the one place config-reload bursts coalesce.
@@ -131,6 +132,14 @@ Each one fails silently or far from its cause.
   task: `rebuild_watcher` is called from Tauri's `setup`, on the main thread
   with no Tokio runtime entered, where a `tokio::spawn` aborts the app at
   launch ("there is no reactor running").
+- **A watcher can go silent without an error**: a watched directory is
+  replaced, the OS drops events, a tree could not be watched at start. So
+  `FsWatcher::check` compares each root with the directory it attached to and
+  writes `~/.clash/watch/probe`, which the watcher must have reported by the
+  next check. The GUI (`watch_the_watcher`) and the TUI (`check_watcher`) check
+  every 30 s, and less and less often while it fails (`check_interval`); on a
+  failure they rebuild the watcher and read again everything it feeds. A
+  restart is logged as `FS watcher restarted: <why>`.
 - **Path comparisons must tolerate symlinks.** `notify` reports the path the
   OS resolved, so a root reached through a symlink never prefix-matches its
   configured spelling and every event under it is dropped — the directory
