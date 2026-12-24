@@ -77,6 +77,18 @@ impl PromptQueue {
         Ok(())
     }
 
+    /// Have `session` go on by itself once its usage limit resets: queues
+    /// [`RESUME_TEXT`] once, and answers when it goes in (epoch ms).
+    pub fn enqueue_resume(&mut self, session: &Session, now: i64) -> Result<i64, String> {
+        let until = held_until(session, now)
+            .ok_or("this session is not waiting for a usage limit to reset")?;
+        if !self.pending(&session.id).iter().any(|t| t == RESUME_TEXT) {
+            self.enqueue(&session.id, RESUME_TEXT)
+                .map_err(EnqueueError::reason)?;
+        }
+        Ok(until)
+    }
+
     /// What is pending for one session, oldest first.
     pub fn pending(&self, session_id: &str) -> &[String] {
         self.by_session
@@ -134,13 +146,19 @@ impl PromptQueue {
     /// neither shape needs to leak in here. A popped entry is gone whether or
     /// not its write succeeds: a delivery that failed once fails again next
     /// tick, and a queue that retries forever is one nobody can see the end of.
-    pub fn take_due<F>(&mut self, prev_status: F, current: &[Session]) -> Vec<Due>
+    /// A session stopped on its usage limit keeps its queue until the reset
+    /// ([`held_until`]).
+    pub fn take_due<F>(&mut self, prev_status: F, current: &[Session], now: i64) -> Vec<Due>
     where
         F: Fn(&str) -> Option<SessionStatus>,
     {
         let mut ids: Vec<String> = current
             .iter()
-            .filter(|s| self.count(&s.id) > 0 && is_ready(prev_status(&s.id), s))
+            .filter(|s| {
+                self.count(&s.id) > 0
+                    && held_until(s, now).is_none()
+                    && is_ready(prev_status(&s.id), s)
+            })
             .map(|s| s.id.clone())
             .collect();
         ids.sort();
@@ -179,6 +197,21 @@ pub fn is_ready(prev: Option<SessionStatus>, session: &Session) -> bool {
         && matches!(session.source, SessionSource::Daemon)
         && session.status == SessionStatus::Waiting
         && (prev == Some(SessionStatus::Waiting) || session.at_prompt)
+}
+
+/// What *Continue when it resets* sends.
+pub const RESUME_TEXT: &str = "The usage limit has reset. Continue where you left off.";
+
+/// Kept clear of the reset itself: the provider's clock is not this one.
+/// `RESET_MARGIN_MS` in gui/dist/status-info.js.
+pub const RESET_MARGIN_MS: i64 = 60_000;
+
+/// When a running session's follow-ups may go in again, while the usage limit
+/// it stopped on has a known reset still ahead of `now` (epoch ms).
+pub fn held_until(session: &Session, now: i64) -> Option<i64> {
+    let limit = session.limit.as_ref().filter(|l| l.resets_at > 0)?;
+    let until = limit.resets_at + RESET_MARGIN_MS;
+    (session.is_running && until > now).then_some(until)
 }
 
 /// How long after a write a status sample still says nothing about it.
@@ -433,7 +466,7 @@ mod tests {
             session("empty", SessionStatus::Waiting),
         ];
         let prev = |_: &str| Some(SessionStatus::Waiting);
-        let due = q.take_due(prev, &current);
+        let due = q.take_due(prev, &current, 0);
         let got: Vec<(&str, &str, usize)> = due
             .iter()
             .map(|d| (d.session_id.as_str(), d.text.as_str(), d.remaining))
@@ -443,6 +476,30 @@ mod tests {
         assert_eq!(q.pending("b-ready"), ["second"]);
         assert_eq!(q.count("a-ready"), 0);
         assert_eq!(q.count("busy"), 1);
+    }
+
+    #[test]
+    fn a_usage_limit_holds_the_queue_until_it_resets() {
+        let mut s = session("s", SessionStatus::Waiting);
+        s.limit = Some(crate::domain::entities::UsageLimit {
+            message: "You've hit your 5-hour limit".into(),
+            resets_at: 1_000_000,
+        });
+        let prev = |_: &str| Some(SessionStatus::Waiting);
+        let due_at = 1_000_000 + RESET_MARGIN_MS;
+        let mut q = PromptQueue::default();
+        assert_eq!(q.enqueue_resume(&s, 5), Ok(due_at));
+        assert_eq!(q.enqueue_resume(&s, 6), Ok(due_at), "asked twice");
+        assert_eq!(q.pending("s"), [RESUME_TEXT]);
+        let current = [s.clone()];
+        assert!(q.take_due(prev, &current, due_at - 1).is_empty());
+        assert_eq!(q.take_due(prev, &current, due_at).len(), 1);
+        assert!(q.enqueue_resume(&s, due_at).is_err());
+        // No reset time known: nothing to wait for, and nothing is held.
+        s.limit.as_mut().unwrap().resets_at = 0;
+        assert!(q.enqueue_resume(&s, 5).is_err());
+        q.enqueue("s", "go on").unwrap();
+        assert_eq!(q.take_due(prev, &[s], 5).len(), 1);
     }
 
     #[test]

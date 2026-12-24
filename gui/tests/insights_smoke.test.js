@@ -264,7 +264,7 @@ function sandboxFor({ usage = USAGE, live = USAGE_LIVE, status = STATUS, list = 
       if (cmd === "insights_clash_checkout") return checkout && (args.candidates.includes("/w/app") ? null : checkout);
       if (cmd === "get_workflow_workspace") return workspace;
       if (cmd === "create_workflow_item") return { project: args.project, slug: "new-item", meta: { title: args.title } };
-      if (cmd === "set_insights_settings") return { enabled: true, days: 14, everyDays: 7, exclude: "", agent: "claude", ...args };
+      if (cmd === "set_insights_settings") return { enabled: true, days: 14, everyDays: 7, exclude: "", agent: "claude", ...args.patch };
       if (cmd === "get_insights_settings") return { enabled: true, days: 14, everyDays: 7, exclude: "", agent: "claude" };
       return null;
     },
@@ -327,7 +327,7 @@ test("Insights off explains itself and turns on through the settings path", asyn
   assert.ok(texts(root).includes("Insights is off"));
   assert.equal(button(root, "Analyze now").disabled, true);
   await button(root, "Turn on Insights").onclick();
-  assert.ok(calls.some(([c, a]) => c === "set_insights_settings" && a.enabled === true));
+  assert.ok(calls.some(([c, a]) => c === "set_insights_settings" && a.patch.enabled === true));
 });
 
 test("a running analysis disables Analyze now and offers its session", async () => {
@@ -612,7 +612,7 @@ test("Settings → Insights fills in, and a change reaches the page", async () =
   assert.equal(model.followers[0], model._picker);
   assert.equal(model._picker.children[0].textContent, "opus");
   await sb.setInsightsSettings({ everyDays: 0 });
-  assert.ok(calls.some(([c, a]) => c === "set_insights_settings" && a.everyDays === 0));
+  assert.ok(calls.some(([c, a]) => c === "set_insights_settings" && a.patch.everyDays === 0));
   assert.ok(calls.some(([c]) => c === "insights_status"), "the page follows the change");
   assert.equal(seen.alerts.length, 0);
 });

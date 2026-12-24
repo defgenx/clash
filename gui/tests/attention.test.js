@@ -469,4 +469,5 @@ test("a session stopped on its usage limit needs you now, a keeper's too", () =>
   const row = { kind: "session", band: BAND.errored, limited: true };
   assert.deepEqual(rowActions(row, { running: true }), []);
   assert.deepEqual(rowActions({ ...row, limited: false }), ["reload"]);
+  assert.deepEqual(rowActions(row, { running: true, held: true }), ["resume-later"]);
 });

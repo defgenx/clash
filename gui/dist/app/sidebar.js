@@ -512,6 +512,7 @@ function sessionMenu(s, x, y) {
     // A wild row's id is the process's, not a session's — take it over first.
     ...(s.source !== "Wild" ? [null, ...moveToWorkspaceItems(s.id)] : []),
     null,
+    ...(limitHold(s) ? [{ label: "Continue when its limit resets", icon: "clock", action: () => resumeAfterLimit(s) }] : []),
     ...(s.is_running
       ? [
           {
@@ -596,6 +597,19 @@ async function queueFollowUp(s) {
     flashToast(`Follow-up queued (${n}) — delivers when the session goes idle`);
   } catch (e) {
     uiAlert(`Queue failed: ${e}`);
+  }
+  await refreshQueuedPrompts();
+}
+
+/// *Continue when it resets* (`prompt_queue::enqueue_resume`). `ask`: the
+/// caller shows a refusal itself.
+async function resumeAfterLimit(s, { ask = false } = {}) {
+  try {
+    const at = await invoke("resume_after_limit", { sessionId: s.id });
+    flashToast(`“${displayName(s)}” goes on at ${clockWords(at)}`);
+  } catch (e) {
+    if (ask) throw e;
+    flashToast(String(e));
   }
   await refreshQueuedPrompts();
 }

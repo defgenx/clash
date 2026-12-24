@@ -672,6 +672,7 @@ dependencies = [
  "hkdf",
  "hmac",
  "libc",
+ "memchr",
  "nix",
  "notify-debouncer-full",
  "p256",

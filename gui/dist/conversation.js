@@ -9,6 +9,8 @@
 
   /// Turns asked for at first, and added by each *Show earlier turns*.
   const CONV_PAGE = 30;
+  // Every turn of a conversation a search opens; the backend caps it.
+  const CONV_ALL = 5000;
   /// How often an open, live conversation is read again.
   const CONV_POLL_MS = 2500;
   /// How often the subagent cards are read again while one works and the
@@ -379,6 +381,7 @@
     withFace,
     withFreshFace,
     CONV_PAGE,
+    CONV_ALL,
     CONV_POLL_MS,
     CARDS_EVERY_MS,
     EARLIER_PROMPT,

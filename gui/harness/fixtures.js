@@ -659,5 +659,16 @@
   // A model that takes fewer levels than the console lists.
   harness[0].models[1].efforts = ["low", "medium", "high", "max"];
 
-  root.HarnessFixtures = { caps, NOW, sessions, workflows, keepers, docs, harness, screens, answers, conversations, subagentCards, agents, usage, usageLive, files, skills, skillText };
+  const savedPrompts = [
+    { name: "ship-it", text: "Run the tests and the linter, fix what fails, then commit and push." },
+    { name: "why-red", text: "The build is red. Read the failing job's log and tell me the cause before changing anything." },
+  ];
+  // What `search_conversations` answers: two listed sessions, one long gone.
+  const found = [
+    { id: sessions[0].id, agent: "claude", project: sessions[0].project, cwd: sessions[0].cwd, title: sessions[0].name, at: NOW - 4 * MIN, you: true, snippet: "…the tunnel drops when the laptop sleeps. Retry it with a growing pause, and give up after ten minutes…", hits: 6 },
+    { id: sessions[1].id, agent: "omp", project: sessions[1].project, cwd: "/Users/dev/code/api", title: sessions[1].name, at: NOW - 26 * 60 * MIN, you: false, snippet: "I added a retry to the tunnel start: three attempts, 2 s apart. The second one connects in my runs.", hits: 2 },
+    { id: "gone-1", agent: "claude", project: "-Users-dev-notes", cwd: "/Users/dev/notes", title: "Compare tunnel providers", at: NOW - 40 * 24 * 60 * MIN, you: false, snippet: "Cloudflare reconnects by itself; with the others you retry the tunnel from the outside.", hits: 1 },
+  ];
+
+  root.HarnessFixtures = { savedPrompts, found, caps, NOW, sessions, workflows, keepers, docs, harness, screens, answers, conversations, subagentCards, agents, usage, usageLive, files, skills, skillText };
 })(typeof window !== "undefined" ? window : globalThis);

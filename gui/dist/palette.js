@@ -21,6 +21,7 @@
     { id: "files", title: "Show or hide the Files panel", keys: "⌘E" },
     { id: "find-file", title: "Find a file by name", keys: "⌘P" },
     { id: "search-files", title: "Search in files", keys: "⇧⌘F" },
+    { id: "search-conversations", title: "Search all conversations", keys: "⌥⌘F" },
     { id: "split", title: "Split: add a pane", keys: "⌘D" },
     { id: "unsplit", title: "Close the focused pane", keys: "⇧⌘D" },
     { id: "zoom", title: "Zoom the focused pane", keys: "⇧⌘↩" },
@@ -119,7 +120,7 @@
     return Math.min(count - 1, Math.max(0, index + delta));
   }
 
-  const KIND_LABELS = { command: "Command", session: "Session", workflow: "Workflow", keeper: "Keeper", workspace: "Workspace" };
+  const KIND_LABELS = { command: "Command", session: "Session", workflow: "Workflow", keeper: "Keeper", workspace: "Workspace", search: "Search" };
 
   const api = { PALETTE_COMMANDS, PALETTE_LIMIT, KIND_LABELS, paletteEntries, paletteScore, paletteRank, paletteStep };
 

@@ -181,7 +181,7 @@ daemon holds the session), because only that process can see its session:
 another process leaves it alone while that process lives, and settles it as
 failed once it is gone. `clash insights run` waits for its analyst and
 settles the run as soon as it exits. Runs are recorded in clash-only
-`<insights root>/state.json` (`runs`, `outcomes`, `last_run_at`),
+`<insights root>/state.json` (`runs`, `outcomes`, `last_run_at`, `alerted`),
 read-modify-written under a lock (`.state.lock`); an unreadable one is set
 aside as `state.json.bad`, never overwritten.
 
@@ -405,6 +405,22 @@ tokens, cost}]`, `lastHour` and `recent` (`{sessions, requests, tokens,
 cost}`), `sessions [{id, agent, name, project, kind, model, billing,
 requests, tokens, cost, recentTokens, recentCost, lastAt}]` and `facets`.
 
+### Spending alert
+
+With an amount in Settings → Insights → *Tell me when a day passes*
+(`insights.daily_alert`), clash says so once when the day's usage passes it: a
+notice in the window, a desktop notification when the window is in the
+background and notifications are on, and a notification on every paired phone
+that takes them, which opens the usage. It only tells: no session is stopped or
+slowed. The amount is counted as in the Usage tab — every agent, at list prices,
+a subscription's use included — so on a subscription it is a measure of use, not
+a bill. It works with Insights itself off.
+
+`spending_tick` (`gui/src-tauri/src/insights.rs`) adds the day up every five
+minutes while the desktop app runs, in the one process that owns
+`insights/.owner`. The day and the amount told are kept in `state.json`
+(`alerted`), so a restart does not repeat it and a raised amount is told anew.
+
 ## CLI
 
 | Command | Does |
@@ -438,8 +454,8 @@ emits `insights-changed` when a run starts or settles and after an outcome.
 | `insights_install_skill({agent, name, body})` | the `SKILL.md` path |
 | `insights_add_instruction({scope, project?, text})` | the `CLAUDE.md` path |
 | `insights_end_run({runId})` | `null`; ends a running run (errors when it is not running) |
-| `get_insights_settings` | `{enabled, days, everyDays, exclude, agent, model}` |
-| `set_insights_settings({enabled?, days?, everyDays?, exclude?, agent?, model?})` | the settings as saved; each argument optional, an absent one unchanged |
+| `get_insights_settings` | `{enabled, days, everyDays, dailyAlert, exclude, agent, model}` |
+| `set_insights_settings({patch: {enabled?, days?, everyDays?, dailyAlert?, exclude?, agent?, model?}})` | the settings as saved; each field optional, an absent one unchanged |
 
 ## Settings
 
@@ -448,6 +464,7 @@ emits `insights-changed` when a run starts or settles and after an outcome.
 | `insights.enabled` | `false` | the feature is on |
 | `insights.days` | `14` | days of history the miner reads (3–60) |
 | `insights.every_days` | `7` | automatic runs every N days (0–90); `0` = only when asked |
+| `insights.daily_alert` | `0` | tell me when a day's usage passes this many US dollars at list prices; `0` = never ([Spending alert](#spending-alert)) |
 | `insights.exclude` | `""` | comma-separated path prefixes never read |
 | `insights.agent` | `claude` | the agent CLI that runs the analyst |
 | `insights.model` | `""` | the model it runs on (`--model`; Hermes `provider:model` → `--provider` + `--model`); empty = the agent CLI's default. Settings offers the agent's own list, and changing the agent clears a model the new one does not offer |

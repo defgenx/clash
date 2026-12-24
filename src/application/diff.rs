@@ -526,6 +526,22 @@ pub fn prefix_diff_paths(diff: &str, prefix: &str) -> String {
     out
 }
 
+/// A diff cut to whole files so it holds at most `max` bytes, and how many
+/// files were left out. A first file past `max` by itself is left out too.
+pub fn clip_files(text: &str, max: usize) -> (&str, usize) {
+    if text.len() <= max {
+        return (text, 0);
+    }
+    let starts: Vec<usize> = text
+        .match_indices("diff --git ")
+        .map(|(i, _)| i)
+        .filter(|i| *i == 0 || text.as_bytes()[i - 1] == b'\n')
+        .collect();
+    let kept = starts.iter().skip(1).take_while(|i| **i <= max).count();
+    let end = starts.get(kept).copied().unwrap_or(0);
+    (&text[..end], starts.len() - kept)
+}
+
 #[cfg(test)]
 mod prefix_tests {
     use super::*;
@@ -973,5 +989,16 @@ diff --git a/gone.rs b/gone.rs
         // And extract_files over the display view agrees with the structure.
         let display_files = extract_files(&parsed.display);
         assert_eq!(display_files[0].path, parsed.files[0].path());
+    }
+
+    #[test]
+    fn a_long_diff_is_cut_between_files() {
+        let file = |n: &str| format!("diff --git a/{n} b/{n}\n@@ -1 +1 @@\n+see diff --git x\n");
+        let (a, b) = (file("a"), file("b"));
+        let both = format!("{a}{b}");
+        assert_eq!(clip_files(&both, both.len()), (both.as_str(), 0));
+        assert_eq!(clip_files(&both, both.len() - 1), (a.as_str(), 1));
+        assert_eq!(clip_files(&both, 5), ("", 2));
+        assert_eq!(clip_files("", 5), ("", 0));
     }
 }

@@ -1344,6 +1344,23 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   `queue-full`, `screen-changed`, `stop-again`; `REFUSALS`, pinned by a test
   that reads `application::conversation_input`).
 
+#### Saved prompts
+
+Typing `/` also lists the prompts you saved, first, marked *saved*: picking one
+types its text into the message, which you can still change before sending.
+*Save a prompt…* in the same menu keeps a new one under a name, starting from
+what the message already says after the `/`; the pencil beside a saved one edits,
+renames or deletes it. They are the same in every session, for every agent, and
+on the phone. A saved prompt named like a command hides nothing: both are
+listed.
+
+They are kept in `~/.clash/prompts.json`, at most 200 of 20,000 characters. The
+rules are pure, `application::saved_prompts` (`name_of`, `edit`, `with_saved`);
+`infrastructure::saved_prompts` reads and writes the file and refuses to write
+over one that does not parse; `edit_saved_prompt({ was, prompt })` is the one
+command, `was` empty for a new prompt and `prompt` null to delete. The menu rows
+come with `conversation_commands`, `text` holding the prompt.
+
 ### Prompting
 
 The conversation face can prompt its session, for Claude Code, OMP and Hermes
@@ -1443,7 +1460,8 @@ inside the text cannot end the paste.
   `foreign:`, the same check the phone's routes make (`remote::actable`).
 - **`conversation_commands(sessionId)`** lists the slash commands the session's
   agent understands, as `{ name, description, source }` (`builtin`, `skill`,
-  `plugin` or `command`): the agent's built-ins (from its console, below),
+  `plugin` or `command`; `saved`, with its `text`, for a
+  [saved prompt](#saved-prompts)): the agent's built-ins (from its console, below),
   then its custom commands, then its skills (`skill_catalog`). Custom commands
   exist for Claude Code only: the `.md`
   files under `~/.claude/commands/`, `<session folder>/.claude/commands/` and
@@ -1547,6 +1565,30 @@ all out through `write_session_input` and `watch_screen` (`main.rs`), the
 same writes the phone's routes use, so no terminal need be attached. Every
 write stamps the one `InputLog`, and readiness reads only statuses sampled
 after the last write.
+
+## Search all conversations
+
+`⌥⌘F`, *Search all conversations* in the command palette, or the palette's last
+row once three letters are typed, searches what you and your agents said in
+every past conversation: Claude Code, OMP and Hermes, listed in clash or not.
+A result is a conversation in which one message holds every word of the query,
+in any order and letter case. It shows the newest such message, who said it and
+when. Opening it shows the conversation on that match, the words left in its
+own search field; one clash no longer lists opens read-only.
+
+The search reads the transcripts themselves, newest first, and keeps no index:
+nothing to build, nothing to go stale. It stops after 12 seconds and then says
+how many it read (*the 900 most recent of 1,400*); a new search ends the one
+before it. Tool output, subagents and thinking are not searched.
+
+`application::conversation_search` is the pure half (`Query`, `Found`,
+`SearchReport`); each harness reads its own store (`Runtime::search`, sharing
+`infrastructure::conversation_search::in_files` where transcripts are files);
+the command is `search_conversations(query)`, the dialog
+`openConversationSearch` in `gui/dist/app/palette.js`, and the jump
+`ctl.find(query)` of the conversation view. `gui/dist/conv-search.js` holds what
+the desktop and the phone share: when a query is long enough, the summary line
+and a result's row.
 
 ## Diff viewer
 
@@ -1837,6 +1879,9 @@ It is safe to leave running:
   surely at its prompt (its input box on screen, or its hook reporting the
   turn over), and never goes to a tool-approval question;
 - the text arrives as one bracketed paste plus one Enter;
+- a session stopped on its usage limit keeps its queue until the limit resets
+  ([sessions.md → Usage limits](sessions.md#usage-limits)), and *Continue when
+  it resets* queues the message that sets it going again;
 - each session holds at most 20 queued prompts;
 - the queue is in memory for that clash instance;
 - every delivery is announced by a toast.
@@ -2632,6 +2677,7 @@ a shifted key (AZERTY), `⌘/` is `⌘⇧:`.
 | `⌘I` | inbox (in the list: `↑`/`↓` `j`/`k` move, `Enter` open, `z`/`⇧Z` snooze, `f` follow-up, `/` search; in the stream: `j`/`k` pick, `Enter` main action, `1`–`9` answer, `r` reply, `z` put off, `t` talk) |
 | `⌘,` | settings |
 | `?` or `⌘/` | the shortcuts sheet (also the ⌨ button in the top bar; `⌘/` comments lines while a file is edited) |
+| `⌥⌘F` | [search all conversations](#search-all-conversations) |
 | `⇧⌘P` or `⌘K` | the command palette: run a command, or open a session, a workflow item, a keeper or a workspace by name (`↑`/`↓`, `Enter`, `Esc`) |
 | `⌘K` | in a terminal that has the keyboard: clear it |
 | `⌘R` | reload the focused session (in a browser pane: reload the page) |

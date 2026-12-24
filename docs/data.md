@@ -45,6 +45,7 @@ clash maintains its own state in `~/.clash/`, and nothing of its own under
 ├── watch/probe                        # Written to check that the file watcher still reports
 ├── names/{session-id}                 # Session display names
 ├── project-names/{encoded-cwd}        # Project-to-name mapping
+├── prompts.json                       # Saved prompts of the `/` menu (gui.md → Saved prompts)
 ├── sessions.json                      # Session registry (+ sessions.json.bak)
 ├── ui_state.json                      # Persisted TUI state (nav, selection, filters) — saved
 │                                       #   continuously so any exit resumes where you were

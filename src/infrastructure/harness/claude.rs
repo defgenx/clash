@@ -9,11 +9,13 @@ use std::time::Duration;
 use super::{ran_ok, Reporting, Runtime, SessionStore, Settings};
 use crate::application::activity::SeenModel;
 use crate::application::agent_browser::{self, McpServer, McpState};
+use crate::application::conversation_search::{Query, SearchReport};
 use crate::application::harness::ModelOption;
 use crate::application::usage::SessionUsage;
 use crate::domain::entities::AgentKind;
 use crate::infrastructure::config::Config;
 use crate::infrastructure::connections::run_bounded;
+use crate::infrastructure::conversation_search::{self, Limit};
 use crate::infrastructure::fs::backend::encode_project_dir;
 
 pub struct Claude;
@@ -93,6 +95,15 @@ impl Runtime for Claude {
     }
     fn insight_transcripts(&self, home: &Path, from_ms: i64) -> Vec<PathBuf> {
         crate::infrastructure::insights::transcript_files(&home.join("projects"), from_ms)
+    }
+    fn search(&self, home: &Path, query: &Query, limit: &Limit) -> SearchReport {
+        let files = std::fs::read_dir(home.join("projects"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .flat_map(|p| conversation_search::jsonl_in(&p.path()))
+            .collect();
+        conversation_search::in_files(self.kind(), files, query, limit)
     }
     /// Each session's transcript, then its subagents' beside it
     /// (`<id>/subagents/`), read where written since `from_ms`.

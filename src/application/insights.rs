@@ -2730,6 +2730,15 @@ pub struct RunRecord {
     pub note: String,
 }
 
+/// A spending alert: the local day and the amount it passed. The last one given
+/// is kept, so each is given once and a changed amount is a new one.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DailyAlert {
+    pub day: String,
+    pub amount: u32,
+}
+
 /// `<insights root>/state.json` (clash-only; `docs/insights.md`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -2738,6 +2747,7 @@ pub struct InsightsState {
     pub runs: Vec<RunRecord>,
     pub outcomes: Vec<Outcome>,
     pub last_run_at: i64,
+    pub alerted: DailyAlert,
 }
 
 impl InsightsState {

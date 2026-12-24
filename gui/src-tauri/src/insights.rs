@@ -158,11 +158,14 @@ async fn start(state: &GuiState, cols: u16, rows: u16) -> Result<RunRecord, Stri
 struct Tick {
     last: Option<Instant>,
     retry_after: Option<Instant>,
+    /// When the day's usage was last added up ([`SPENDING_EVERY`]).
+    spending: Option<Instant>,
 }
 
 static TICK: Mutex<Tick> = Mutex::new(Tick {
     last: None,
     retry_after: None,
+    spending: None,
 });
 
 const TICK_EVERY: Duration = Duration::from_secs(10);
@@ -180,6 +183,7 @@ pub(crate) fn tick(app: &tauri::AppHandle) {
         }
         t.last = Some(now);
     }
+    spending_tick(app);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let state = app.state::<GuiState>();
@@ -219,6 +223,61 @@ pub(crate) fn tick(app: &tauri::AppHandle) {
             }
         }
     });
+}
+
+/// How often the day's usage is added up for the spending alert.
+const SPENDING_EVERY: Duration = Duration::from_secs(300);
+
+/// Say once a day, on the desktop and on paired devices, that the day's
+/// usage passed `insights.daily_alert`. It only tells: nothing is stopped.
+fn spending_tick(app: &tauri::AppHandle) {
+    let cfg = app.state::<GuiState>().config.get();
+    let amount = cfg.insights.daily_alert;
+    if amount == 0 {
+        return;
+    }
+    {
+        let mut t = TICK.lock().unwrap_or_else(|e| e.into_inner());
+        if t.spending.is_some_and(|l| l.elapsed() < SPENDING_EVERY) {
+            return;
+        }
+        t.spending = Some(Instant::now());
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        match try_blocking(move || spending_passed(&cfg, amount)).await {
+            Ok(Some(spent)) => {
+                let notice = clash::application::web_push::spending_notice(spent, amount);
+                crate::tell(&app, &notice.title, &notice.body);
+                crate::push::send_all(&app, vec![notice]);
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!("spending alert: {e}"),
+        }
+    });
+}
+
+/// What today's usage has cost, once it passes `amount` and nobody was told
+/// yet; the alert is recorded as given. Reads transcripts: blocking.
+fn spending_passed(cfg: &Config, amount: u32) -> Result<Option<f64>, String> {
+    let root = store::root();
+    let alert = ins::DailyAlert {
+        day: clash::infrastructure::clock::today(),
+        amount,
+    };
+    // One clash per machine tells, as for the automatic runs.
+    if store::load_state(&root).alerted == alert || !store::claim_owner(&root) {
+        return Ok(None);
+    }
+    let spent =
+        clash::infrastructure::usage::report_day(cfg, &alert.day, now_ms(), &Default::default())?
+            .totals
+            .cost;
+    if spent < f64::from(amount) {
+        return Ok(None);
+    }
+    store::with_state(&root, |st| st.alerted = alert).map_err(|e| e.to_string())?;
+    Ok(Some(spent))
 }
 
 // ── Commands ─────────────────────────────────────────────────────────
@@ -543,6 +602,7 @@ pub(crate) struct InsightsSettingsView {
     enabled: bool,
     days: u32,
     every_days: u32,
+    daily_alert: u32,
     exclude: String,
     agent: String,
     model: String,
@@ -554,6 +614,7 @@ fn settings_view(state: &GuiState) -> InsightsSettingsView {
         enabled: i.enabled,
         days: i.days,
         every_days: i.every_days,
+        daily_alert: i.daily_alert,
         exclude: i.exclude,
         agent: i.agent,
         model: i.model,
@@ -565,43 +626,45 @@ pub(crate) fn get_insights_settings(state: State<'_, GuiState>) -> InsightsSetti
     settings_view(&state)
 }
 
-/// Patch `[insights]`; `None` leaves a value as it is. The schema checks
-/// ranges and the agent; a model is the agent CLI's to accept.
-#[tauri::command]
-pub(crate) fn set_insights_settings(
-    state: State<'_, GuiState>,
+/// The settings to change; an absent one stays as it is.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct InsightsPatch {
     enabled: Option<bool>,
     days: Option<u32>,
     every_days: Option<u32>,
+    daily_alert: Option<u32>,
     exclude: Option<String>,
     agent: Option<String>,
     model: Option<String>,
+}
+
+impl InsightsPatch {
+    /// What it sets, by configuration key.
+    fn values(self) -> Vec<(&'static str, serde_json::Value)> {
+        let trimmed = |v: Option<String>| v.map(|v| v.trim().into());
+        [
+            ("insights.enabled", self.enabled.map(Into::into)),
+            ("insights.days", self.days.map(Into::into)),
+            ("insights.every_days", self.every_days.map(Into::into)),
+            ("insights.daily_alert", self.daily_alert.map(Into::into)),
+            ("insights.exclude", trimmed(self.exclude)),
+            ("insights.agent", self.agent.map(Into::into)),
+            ("insights.model", trimmed(self.model)),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| Some((key, value?)))
+        .collect()
+    }
+}
+
+/// Write `[insights]`; answers the settings as saved.
+#[tauri::command]
+pub(crate) fn set_insights_settings(
+    state: State<'_, GuiState>,
+    patch: InsightsPatch,
 ) -> Result<InsightsSettingsView, String> {
-    let mut sets: Vec<(&str, serde_json::Value)> = Vec::new();
-    if let Some(v) = enabled {
-        sets.push(("insights.enabled", serde_json::Value::Bool(v)));
-    }
-    if let Some(v) = days {
-        sets.push(("insights.days", serde_json::Value::from(v)));
-    }
-    if let Some(v) = every_days {
-        sets.push(("insights.every_days", serde_json::Value::from(v)));
-    }
-    if let Some(v) = exclude {
-        sets.push((
-            "insights.exclude",
-            serde_json::Value::String(v.trim().to_string()),
-        ));
-    }
-    if let Some(v) = agent {
-        sets.push(("insights.agent", serde_json::Value::String(v)));
-    }
-    if let Some(v) = model {
-        sets.push((
-            "insights.model",
-            serde_json::Value::String(v.trim().to_string()),
-        ));
-    }
+    let sets = patch.values();
     if !sets.is_empty() {
         state.config.set_json(&sets).map_err(|e| e.to_string())?;
     }

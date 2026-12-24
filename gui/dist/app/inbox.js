@@ -155,7 +155,7 @@ function inboxRowButtons(r, snoozed) {
     };
     out.push(b);
   };
-  for (const act of rowActions(r, { running: !!(sess && sess.is_running), hasPr: prUrls.length > 0 })) {
+  for (const act of rowActions(r, { running: !!(sess && sess.is_running), hasPr: prUrls.length > 0, held: !!limitHold(sess) })) {
     if (act === "followup") {
       add("Queue follow-up…", "Type the next instruction now — delivered when this session is idle (f)", () =>
         queueFollowUp(sess)
@@ -167,6 +167,8 @@ function inboxRowButtons(r, snoozed) {
         dropTerminal(sess.id);
         refreshSessions();
       });
+    } else if (act === "resume-later") {
+      add("Continue when it resets", "Have it go on by itself once its usage limit resets", () => resumeAfterLimit(sess));
     } else if (act === "open-team") {
       add("Open team", "Its teammates, tasks and messages", () => openTeamTab(sess));
     } else if (act === "reload") {
@@ -453,7 +455,8 @@ function deskStream() {
         if ((await teamGuard(s, "stash")) === false) throw "Kept running.";
         await invoke("stash_session", { sessionId: id });
         dropTerminal(id);
-      } else if (what === "reload") await reloadSession(id);
+      } else if (what === "resume-later") await resumeAfterLimit(s, { ask: true });
+      else if (what === "reload") await reloadSession(id);
       else await openSession(id, displayName(s));
     },
     open: (ref, row) => (row ? openInboxRow(row) : openStreamRef(ref)),

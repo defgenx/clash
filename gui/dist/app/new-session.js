@@ -357,6 +357,7 @@ listen("remote-session-started", (event) => {
   claimStartedElsewhere(id, workspace);
 });
 listen("keepers-changed", () => syncKeepersView());
+listen("clash-notice", (event) => flashToast(event.payload));
 listen("teams-changed", () => teamsChanged());
 listen("insights-changed", () => syncInsights(true));
 listen("prompt-delivered", (event) => {

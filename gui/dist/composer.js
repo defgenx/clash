@@ -120,10 +120,22 @@
       let score = commandScore(c.name, q);
       if (score === null && q && String(c.description || "").toLowerCase().includes(q.toLowerCase())) score = 6;
       if (score === null) continue;
-      rows.push({ name: bare(c.name), description: c.description || "", source: c.source || "", score });
+      const row = { name: bare(c.name), description: c.description || "", source: c.source || "", score };
+      if (typeof c.text === "string") row.text = c.text;
+      rows.push(row);
     }
-    rows.sort((a, b) => a.score - b.score || a.name.length - b.name.length || a.name.localeCompare(b.name));
+    const saved = (r) => (r.source === "saved" ? 0 : 1);
+    rows.sort((a, b) => a.score - b.score || saved(a) - saved(b) || a.name.length - b.name.length || a.name.localeCompare(b.name));
     return rows.slice(0, limit);
+  }
+
+  /// Where the menu offers to save a prompt: after the saved ones with no
+  /// query, last while the query starts "save", nowhere otherwise.
+  function withSaveRow(rows, query) {
+    const q = bare(query).toLowerCase();
+    if (q && !"save".startsWith(q)) return rows;
+    const at = q ? rows.length : rows.filter((r) => r.source === "saved").length;
+    return [...rows.slice(0, at), { save: true, name: "Save a prompt…" }, ...rows.slice(at)];
   }
 
   /// The next active row of a palette of `n` rows, wrapping.
@@ -990,7 +1002,7 @@
     atMention,
     applyCompletion,
     commandScore,
-    rankCommands,
+    rankCommands, withSaveRow,
     paletteMove,
     fileRow,
     pushHistory,

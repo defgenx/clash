@@ -11,7 +11,10 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::application::conversation_search::{title_of, Found, Query, SearchReport};
 pub use crate::application::harness::hermes::{clash_id_of_title, TITLE_PREFIX};
+use crate::domain::entities::AgentKind;
+use crate::infrastructure::fs::backend::encode_project_dir;
 
 /// Name of the status plugin clash installs into `<hermes home>/plugins/`.
 pub const PLUGIN_NAME: &str = "clash-status";
@@ -383,6 +386,62 @@ pub fn usage_rows(home: &Path, from_ms: i64) -> Vec<crate::application::harness:
 
 pub fn load_conversations(home: &Path) -> Vec<Conversation> {
     conversations(&load_rows(home))
+}
+
+/// The conversations holding a message that answers `query`, as `agent`'s.
+pub fn search(home: &Path, agent: AgentKind, query: &Query) -> SearchReport {
+    let convs = load_conversations(home);
+    let mut out = SearchReport {
+        searched: convs.len(),
+        total: convs.len(),
+        ..SearchReport::default()
+    };
+    let Some(conn) = open(home) else {
+        return out;
+    };
+    // LIKE folds ASCII case only; `matches` decides.
+    let needle = format!("%{}%", String::from_utf8_lossy(query.needle()));
+    let Ok(mut stmt) = conn.prepare(
+        "SELECT session_id, role, content, timestamp FROM messages \
+         WHERE role IN ('user', 'assistant') AND content LIKE ?1 AND active = 1 ORDER BY id",
+    ) else {
+        return out;
+    };
+    let rows: Vec<(String, String, String, f64)> = stmt
+        .query_map([needle], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .map(|it| it.flatten().collect())
+        .unwrap_or_default();
+    for (id, role, text, at) in rows {
+        if !query.matches(&text) {
+            continue;
+        }
+        let Some(c) = convs.iter().find(|c| c.chain.contains(&id)) else {
+            continue;
+        };
+        let at = (at * 1000.0) as i64;
+        let i = out
+            .found
+            .iter()
+            .position(|f| f.id == c.row_id)
+            .unwrap_or_else(|| {
+                out.found.push(Found {
+                    id: c.row_id.clone(),
+                    agent,
+                    project: encode_project_dir(&c.cwd),
+                    cwd: c.cwd.clone(),
+                    title: c
+                        .title
+                        .clone()
+                        .unwrap_or_else(|| title_of(&first_prompt(home, &c.root))),
+                    ..Found::default()
+                });
+                out.found.len() - 1
+            });
+        out.found[i].note(query, role == "user", at, &text);
+    }
+    out
 }
 
 /// The first thing the user said in a conversation.

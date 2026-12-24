@@ -744,6 +744,15 @@ pub const PROPS: &[Prop] = &[
         "Start a run on its own every N days while the GUI runs; 0 runs only when asked.",
     ),
     Prop::new(
+        "insights.daily_alert",
+        Kind::Int {
+            min: 0,
+            max: 100_000,
+        },
+        Val::Int(0),
+        "Tell me when a day's usage passes this many US dollars at list prices; 0 never does.",
+    ),
+    Prop::new(
         "insights.exclude",
         Kind::Str,
         Val::Str(""),

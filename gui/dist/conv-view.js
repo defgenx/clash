@@ -198,6 +198,7 @@
         if (ctl.sizes) ctl.sizes.disconnect();
       };
       ctl.reload = (fresh) => convLoad(ctl, fresh);
+      ctl.find = (query) => convFind(ctl, query);
       ctl.timer = setInterval(() => {
         if (src.tabKey && !tabOpen(src.tabKey)) return ctl.stop();
         if (!box.isConnected || document.hidden) return;
@@ -296,6 +297,19 @@
     /// How many of the session's subagents are at work, from their last read cards.
     function convCrewWorking(ctl) {
       return (ctl.rawCards || []).filter((c) => c.state === "working").length;
+    }
+
+    /// Show the turns holding every word of `query`, on the newest one: the
+    /// whole conversation is read, not its last page.
+    async function convFind(ctl, query) {
+      ctl.query = ctl.searchEl.value = query;
+      convShowTools(ctl, true);
+      ctl.follow = false;
+      ctl.count = CONV_ALL;
+      await convLoad(ctl, true);
+      if (ctl.stopped || ctl.query !== query) return;
+      const hits = [...ctl.cardEls.values()].filter((c) => !c.el.classList.contains("hidden"));
+      if (hits.length) convJump(ctl, hits[hits.length - 1].view.key);
     }
 
     /// Read the turns again; `fresh` asks even when nothing changed.
@@ -1127,7 +1141,7 @@
       ta.addEventListener("click", () => convPaletteRefresh(ctl));
       // The model menu's filter is part of the menu: moving there keeps it open.
       ta.addEventListener("blur", (e) => {
-        if (!e.relatedTarget || e.relatedTarget !== ctl.palFilter) convPaletteSet(ctl, null);
+        if (!e.relatedTarget || !ctl.palette.contains(e.relatedTarget)) convPaletteSet(ctl, null);
       });
       ta.addEventListener("paste", (e) => {
         const files = e.clipboardData && e.clipboardData.files;
@@ -1806,7 +1820,7 @@
         if (!ctl.cmds || !ctl.cmds.at) convPaletteSet(ctl, { kind: "slash", token: tok, items: [], active: 0, loading: true });
         const list = await convCommands(ctl);
         if (seq !== ctl.palSeq) return;
-        const items = rankCommands(list, tok.query);
+        const items = withSaveRow(rankCommands(list, tok.query), tok.query);
         convPaletteSet(ctl, items.length ? { kind: "slash", token: tok, items, active: Math.min(keep, items.length - 1) } : null);
         return;
       }
@@ -1845,14 +1859,19 @@
       const filter = pal.kind === "model" && pal.filtered ? convModelFilter(ctl) : null;
       if (filter) filter.placeholder = `Filter ${pal.all.length} models…`;
       let group = null;
+      ctl.palRows = [];
       const rows = pal.items.flatMap((it, i) => {
         const grouped = pal.kind === "model" || pal.kind === "more";
         const head = grouped && it.groupLabel && it.groupLabel !== group ? keeperEl("div", "conv-pal-group", it.groupLabel) : null;
         if (grouped && it.groupLabel) group = it.groupLabel;
         const b = keeperEl("button", "conv-pal-row");
         b.type = "button";
+        ctl.palRows.push(b);
         b.setAttribute("role", "option");
-        if (pal.kind === "slash") {
+        if (it.save) {
+          b.classList.add("save");
+          b.append(keeperEl("span", "conv-pal-name", it.name), keeperEl("span", "conv-pal-detail", "Yours, from this menu in any session"));
+        } else if (pal.kind === "slash") {
           b.appendChild(keeperEl("span", "conv-pal-name", `/${it.name}`));
           if (it.description) b.appendChild(keeperEl("span", "conv-pal-detail", it.description));
           if (it.source && it.source !== "builtin") b.appendChild(keeperEl("span", "conv-pal-source", it.source));
@@ -1873,6 +1892,18 @@
             convPaletteMark(ctl);
           }
         };
+        // A row and its pencil side by side: a button holds no other button.
+        if (it.source === "saved") {
+          const pen = keeperEl("button", "icon-btn mini conv-pal-edit");
+          pen.type = "button";
+          pen.innerHTML = svgIcon("pencil", 12);
+          pen.title = pen.ariaLabel = `Edit /${it.name}`;
+          pen.onmousedown = (e) => e.preventDefault();
+          pen.onclick = () => convPromptForm(ctl, pal, it);
+          const line = keeperEl("div", "conv-pal-line");
+          line.append(b, pen);
+          return [line];
+        }
         return head ? [head, b] : [b];
       });
       if (filter && !rows.length) rows.push(keeperEl("div", "conv-pal-empty", "No model matches"));
@@ -1889,8 +1920,7 @@
     function convPaletteMark(ctl) {
       const pal = ctl.pal;
       if (!pal) return;
-      const host = pal.filtered && ctl.palList ? ctl.palList : ctl.palette;
-      [...host.children].filter((c) => String(c.className || "").startsWith("conv-pal-row")).forEach((row, i) => {
+      ctl.palRows.forEach((row, i) => {
         row.classList.toggle("active", i === pal.active);
         row.setAttribute("aria-selected", i === pal.active ? "true" : "false");
         if (i === pal.active) row.scrollIntoView({ block: "nearest" });
@@ -1919,10 +1949,78 @@
         if (it.id === "model") return convModelClick(ctl);
         return convEffortClick(ctl);
       }
-      const insert = pal.kind === "slash" ? `/${it.name}` : atMention(it.rel);
+      if (it.save) return convPromptForm(ctl, pal, null);
+      const insert = it.text || (pal.kind === "slash" ? `/${it.name}` : atMention(it.rel));
       const r = applyCompletion(ctl.ta.value, pal.token, insert);
       convPaletteSet(ctl, null);
       convSetText(ctl, r.text, r.caret);
+    }
+
+    /// The palette as a form: a new saved prompt, or `it` to edit or delete.
+    /// A new one starts from what the message already says after the `/`.
+    function convPromptForm(ctl, pal, it) {
+      // The slash token goes: what is typed next is not a query.
+      convPaletteSet(ctl, null);
+      const said = ctl.ta.value.slice(pal.token.to).trim();
+      const form = keeperEl("form", "conv-prompt-form");
+      const name = Object.assign(document.createElement("input"), { type: "text", placeholder: "Name, typed as /name", spellcheck: false, value: it ? it.name : "" });
+      name.setAttribute("aria-label", "Name");
+      name.autocapitalize = "off";
+      const text = Object.assign(document.createElement("textarea"), { rows: 5, placeholder: "What it types into the message", value: it ? it.text : said });
+      text.setAttribute("aria-label", "Prompt");
+      const error = keeperEl("div", "conv-prompt-error hidden");
+      const foot = keeperEl("div", "conv-prompt-foot");
+      const close = () => {
+        ctl.palette.classList.add("hidden");
+        ctl.palette.replaceChildren();
+        ctl.ta.focus();
+      };
+      const act = (label, cls, run) => {
+        const b = keeperEl("button", `act-btn small${cls}`, label);
+        b.type = "button";
+        b.onclick = () => run(b);
+        return b;
+      };
+      const send = (b, prompt, done) =>
+        busyButton(b, async () => {
+          try {
+            await invoke("edit_saved_prompt", { sessionId: ctl.src.sessionId, was: it ? it.name : "", prompt });
+          } catch (e) {
+            error.textContent = String(e);
+            error.classList.remove("hidden");
+            return;
+          }
+          ctl.cmds = null;
+          // The `/` that opened the menu is not part of the message.
+          if (ctl.ta.value.slice(0, pal.token.to).trim().startsWith("/")) convSetText(ctl, ctl.ta.value.slice(pal.token.to).trimStart(), 0);
+          close();
+          flashToast(done);
+        });
+      const save = act("Save", " primary", (b) => send(b, { name: name.value, text: text.value }, "Prompt saved: type / to use it"));
+      if (it) {
+        let armed = false;
+        foot.append(
+          act("Delete", " danger", (b) => {
+            if (armed) return send(b, null, `/${it.name} deleted`);
+            armed = true;
+            b.textContent = "Delete it for good?";
+          })
+        );
+      }
+      foot.append(keeperEl("span", "spacer"), act("Cancel", "", close), save);
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        save.onclick();
+      };
+      form.onkeydown = (e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") close();
+        else if (e.key === "Enter" && e.metaKey) save.onclick();
+      };
+      form.append(name, text, error, foot);
+      ctl.palette.replaceChildren(form);
+      ctl.palette.classList.remove("hidden");
+      name.focus();
     }
 
     /// A pasted image's bytes as an object URL for its chip; "" for anything else.
@@ -2242,7 +2340,8 @@
       if (!ctl.mem) return;
       convHeadSync(ctl);
       const queued = queuedView(queuedFor(ctl.src.sessionId));
-      const sig = JSON.stringify([ctl.mem.pending.map((p) => [p.id, p.late]), queued]);
+      const until = limitHold(ctl.src.session());
+      const sig = JSON.stringify([ctl.mem.pending.map((p) => [p.id, p.late]), queued, until]);
       if (sig === ctl.tailSig) return;
       ctl.tailSig = sig;
       const tailKeys = [...ctl.mem.pending.map((p) => `p:${p.id}`), ...queued.map((q) => `q:${q.text}`)];
@@ -2257,7 +2356,7 @@
       };
       ctl.tailPending.replaceChildren(...ctl.mem.pending.map((p) => bubble("pending", p.text, p.late ? "Sent: not in the transcript yet" : "Sending…", `p:${p.id}`)));
       const cards = queued.map((q) => {
-        const el = bubble("queued", q.text, "Queued: goes in when the session is next idle", `q:${q.text}`);
+        const el = bubble("queued", q.text, until ? `Queued: goes in at ${clockWords(until)}, once the usage limit resets` : "Queued: goes in when the session is next idle", `q:${q.text}`);
         const cancel = keeperEl("button", "act-btn small conv-cancel", "Cancel");
         cancel.type = "button";
         cancel.onclick = () =>
@@ -2274,6 +2373,8 @@
         el.appendChild(cancel);
         return el;
       });
+      // Nothing waits for the reset yet: offer to go on by itself then.
+      if (until && !queued.length) cards.push(convLimitCard(ctl, until));
       ctl.tailQueued.replaceChildren(...cards);
       if (ctl.follow) {
         ctl.programmatic = true;
@@ -2282,6 +2383,31 @@
           ctl.programmatic = false;
         });
       }
+    }
+
+    /// A session stopped on its usage limit: until when, and *Continue when it
+    /// resets*.
+    function convLimitCard(ctl, until) {
+      const el = keeperEl("div", "conv-limit");
+      const icon = keeperEl("span", "conv-limit-icon");
+      icon.innerHTML = svgIcon("clock", 15);
+      const words = keeperEl("div", "conv-limit-words");
+      words.append(keeperEl("strong", "", `Stopped on its usage limit until ${clockWords(ctl.src.session().limit.resetsAt)}`), keeperEl("span", "", ctl.src.session().limit.message));
+      const go = keeperEl("button", "act-btn small primary", "Continue when it resets");
+      go.type = "button";
+      go.title = `Sends “continue where you left off” at ${clockWords(until)}`;
+      go.onclick = () =>
+        busyButton(go, async () => {
+          try {
+            await invoke("resume_after_limit", { sessionId: ctl.src.sessionId });
+          } catch (e) {
+            flashToast(String(e));
+          }
+          await refreshQueuedPrompts({ repaint: false });
+          convTailPaint(ctl);
+        });
+      el.append(icon, words, go);
+      return el;
     }
 
     /// The strip and the live line, once a second: nodes updated in place.

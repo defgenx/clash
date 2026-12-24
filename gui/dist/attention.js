@@ -421,12 +421,15 @@
   /// a finished turn can take a follow-up or be stashed, an errored session
   /// reloaded, an item with failing CI or open threads opens its PR. A
   /// session that is not running cannot take a follow-up or a stash.
-  function rowActions(row, { running = false, hasPr = false } = {}) {
+  /// One stopped on its usage limit goes on after the reset, when it is known
+  /// (`held`: `limitHold`).
+  function rowActions(row, { running = false, hasPr = false, held = false } = {}) {
     const out = [];
     const bands = row.bands || [row.band];
     if (row.kind === "session") {
       if (row.team) out.push("open-team");
       if (running && row.band === BAND.waiting) out.push("followup", "stash");
+      if (row.limited && held) out.push("resume-later");
       // Reloading a session held by its usage limit restarts the same wait.
       if (row.band === BAND.errored && !row.limited) out.push("reload");
     } else if (hasPr && (bands.includes(BAND.ciFailing) || bands.includes(BAND.prComments))) {

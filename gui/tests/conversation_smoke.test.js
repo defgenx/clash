@@ -38,6 +38,9 @@ const FUNCTIONS = [
   "convJump",
   "convMarkActive",
   "convApplySearch",
+  "convFind",
+  "convPromptForm",
+  "convLimitCard",
   "convNextMatch",
   "buildSubagentsView",
   // the composer

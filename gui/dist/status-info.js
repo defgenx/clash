@@ -277,6 +277,24 @@
     return !l.resetsAt || l.resetsAt > now ? l : null;
   }
 
+  /// Kept clear of the reset itself: `prompt_queue::RESET_MARGIN_MS`.
+  const RESET_MARGIN_MS = 60000;
+
+  /// When a running session's follow-ups go in again (epoch ms) while its
+  /// usage limit has a known reset ahead; 0 otherwise. `prompt_queue::held_until`.
+  function limitHold(s, now = Date.now()) {
+    const l = s && s.is_running ? s.limit : null;
+    const until = l && l.resetsAt ? l.resetsAt + RESET_MARGIN_MS : 0;
+    return until > now ? until : 0;
+  }
+
+  /// A time to come, short: the hour today, the day too when it is another one.
+  function clockWords(at, now = Date.now()) {
+    const t = new Date(at);
+    const hour = t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return t.toDateString() === new Date(now).toDateString() ? hour : `${t.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}, ${hour}`;
+  }
+
   /// Text made safe for HTML, in element content and in attribute values
   /// alike. The one escaper of both pages.
   function escapeHtml(s) {
@@ -288,7 +306,7 @@
       .replaceAll("'", "&#39;");
   }
 
-  const api = { statusInfo, statusClass, backgroundWords, displayName, wfStatusInfo, sessionLine, wfLine, shortAgo, stampOf, moveOf, moveSections, MOVE_SECTIONS, wfMoveOf, wfMoveLine, heatOf, HEAT_FULL_MS, balanceOf, agoWords, runDuration, stepLine, stepAside, usageLimit, escapeHtml };
+  const api = { statusInfo, statusClass, backgroundWords, displayName, wfStatusInfo, sessionLine, wfLine, shortAgo, stampOf, moveOf, moveSections, MOVE_SECTIONS, wfMoveOf, wfMoveLine, heatOf, HEAT_FULL_MS, balanceOf, agoWords, runDuration, stepLine, stepAside, usageLimit, limitHold, clockWords, escapeHtml };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(window, api);
 })();

@@ -2620,6 +2620,10 @@ button.sub-card.on { background: var(--bg-active); border-color: color-mix(in sr
 .conv-prompt.queued { border-style: dashed; background: transparent; }
 .conv-prompt-note { align-self: flex-end; font-size: 10.5px; color: var(--fg-dim); }
 .conv-prompt .conv-cancel { align-self: flex-end; }
+.conv-limit { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-raised); }
+.conv-limit-icon { display: flex; color: var(--red); }
+.conv-limit-words { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
+.conv-limit-words span { color: var(--fg-dim); overflow-wrap: anywhere; }
 .conv-live-line { display: flex; align-items: center; gap: 10px; min-width: 0; margin-left: 36px; font-size: 12.5px; color: var(--blue); }
 .conv-live-text { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--blue); background: linear-gradient(90deg, var(--blue) 0%, var(--blue) 35%, color-mix(in srgb, var(--blue) 25%, var(--fg)) 50%, var(--blue) 65%, var(--blue) 100%) 0 0 / 200% 100%; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: conv-shimmer 2.4s linear infinite; }
 .conv-live-step { min-width: 0; color: var(--fg-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2733,6 +2737,16 @@ div.conv-choice.typed:focus-within { border-color: var(--accent); box-shadow: 0 
 .conv-pal-group { flex: none; padding: 6px 10px 2px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg-dim); }
 button.conv-pal-row { display: flex; align-items: baseline; gap: 12px; width: 100%; padding: 5px 10px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--fg); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
 button.conv-pal-row.active { background: var(--bg-active); }
+button.conv-pal-row.save .conv-pal-name { color: var(--accent); }
+.conv-pal-line { display: flex; align-items: center; }
+.conv-pal-line button.conv-pal-row { min-width: 0; }
+.conv-pal-edit { flex: none; margin: 0 4px; }
+.conv-prompt-form { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+.conv-prompt-form input, .conv-prompt-form textarea { box-sizing: border-box; width: 100%; padding: 7px 9px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); color: var(--fg); font: inherit; font-size: 12.5px; outline: none; resize: vertical; }
+.conv-prompt-form input:focus, .conv-prompt-form textarea:focus { border-color: var(--accent); }
+.conv-prompt-foot { display: flex; align-items: center; gap: 8px; }
+.conv-prompt-foot .spacer { flex: 1; }
+.conv-prompt-error { font-size: 12px; color: var(--red); }
 .conv-pal-name { flex: none; font-weight: 600; }
 .conv-pal-detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--fg-dim); }
 .conv-pal-source { flex: none; font-size: 10.5px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--border); color: var(--fg-dim); }
@@ -4980,8 +4994,8 @@ body > [id^="dwf-mmd-"], body > [id^="iwf-mmd-"], body > [id^="wf-mmd-"] { posit
   background-size: 4px 4px;
   background-repeat: no-repeat;
 }
-#settings-pane .setting-row.inline select,
-.wf-settings .setting-row.inline select { max-width: 280px; }
+#settings-pane .setting-row.inline :is(select, button.model-pick-btn),
+.wf-settings .setting-row.inline :is(select, button.model-pick-btn) { max-width: 280px; }
 #settings-pane .input-with-btn,
 .wf-settings .input-with-btn { display: flex; gap: 6px; align-items: center; }
 #settings-pane .input-with-btn input,
@@ -9380,4 +9394,14 @@ button.team-swatch.on { box-shadow: 0 0 0 2px var(--team-c); }
   font-size: 10.5px;
   color: var(--fg);
 }
+button.conv-find-row { display: block; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+button.conv-find-row.selected, button.conv-find-row:hover:not(:disabled) { background: var(--bg-hover); }
+.conv-find-top { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.conv-find-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.conv-find-where, .conv-find-when { flex: none; font-size: 11px; color: var(--fg-dim); }
+.conv-find-when { margin-left: auto; }
+.conv-find-said { margin-top: 3px; font-size: 12px; line-height: 1.45; color: var(--fg-dim); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.conv-find-who { color: var(--fg); }
+.conv-find-said mark { padding: 0; background: none; color: var(--accent); font-weight: 600; }
+.conv-find-foot { padding: 8px 10px 0; font-size: 11.5px; color: var(--fg-dim); }
 .dialog-box p.palette-none { color: var(--fg-dim); font-size: 12px; margin: 8px; }

@@ -33,6 +33,7 @@
       rows: [
         { keys: ["⇧⌘P", "⌘K"], what: "Command palette (⌘K clears a focused terminal)" },
         { keys: ["⌘F", "/"], what: "Search sessions" },
+        { keys: ["⌥⌘F"], what: "Search all conversations" },
         { keys: ["⌘P"], what: "Find a file by name" },
         { keys: ["⇧⌘F"], what: "Search in files" },
         { keys: ["⌘E"], what: "Files panel" },

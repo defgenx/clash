@@ -8,8 +8,11 @@ use clash::application::agent_console::{console, Capabilities};
 use clash::application::conversation_input::{self as input, Plan, Refusal};
 use clash::application::prompt_queue::{self, EnqueueError};
 use clash::application::remote::{key_bytes, screen_prompt, ScreenPrompt};
+use clash::application::saved_prompts::{with_saved, SavedPrompt};
 use clash::application::slash_commands::SlashCommand;
 use clash::domain::entities::Session;
+use clash::infrastructure::config::Config;
+use clash::infrastructure::saved_prompts;
 use tauri::{AppHandle, Manager, State};
 
 use crate::GuiState;
@@ -401,14 +404,29 @@ pub(crate) async fn commands(
             .find(|(k, _)| *k == kind)
             .map(|(_, folder)| folder);
         let home = state.agents().settings(kind).home.clone();
-        Ok(clash::infrastructure::slash_commands::for_session(
+        let commands = clash::infrastructure::slash_commands::for_session(
             kind,
             &home,
             skills.as_deref(),
             &cwd,
-        ))
+        );
+        let saved = saved_prompts::load(&Config::clash_data_dir()).unwrap_or_else(|e| {
+            tracing::warn!("saved prompts: {e}");
+            Vec::new()
+        });
+        Ok(with_saved(saved, commands))
     })
     .await
+}
+
+/// Save `prompt` in place of the one named `was` (empty: a new one), or
+/// delete that one without a `prompt`.
+#[tauri::command]
+pub(crate) async fn edit_saved_prompt(
+    was: String,
+    prompt: Option<SavedPrompt>,
+) -> Result<(), String> {
+    crate::try_blocking(move || saved_prompts::edit(&Config::clash_data_dir(), &was, prompt)).await
 }
 
 /// The models a session's agent can be switched to from its prompt: the
@@ -588,7 +606,8 @@ mod tests {
         assert!(write.contains("input_log") && write.contains(".stamp("));
         let list = &main[main.find("async fn list_sessions(").unwrap()..];
         let list = &list[..list.find("Ok(sessions)").unwrap()];
-        assert!(list.contains("take_due(|id| prev.get(id).copied()"));
+        let drain = &list[list.find("take_due(").unwrap()..];
+        assert!(drain[..80].contains("|id| prev.get(id).copied()"));
         assert_eq!(
             list.matches("fresh_prev_statuses(&state)").count(),
             2,

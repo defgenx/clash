@@ -96,6 +96,70 @@ pub fn parse_transcript<'a>(
     parse(lines, roots, own, TRANSCRIPT_CAPS)
 }
 
+/// Whose a transcript line of type `kind` is: Claude Code names it by the
+/// line's type, OMP in the message. `None` for a line that is no message.
+fn role_of<'a>(kind: &'a str, msg: &'a Value) -> Option<&'a str> {
+    match kind {
+        "user" | "assistant" => Some(kind),
+        "message" => Some(msg.get("role").and_then(Value::as_str).unwrap_or("")),
+        _ => None,
+    }
+}
+
+/// One thing you or the agent wrote in a conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Said {
+    pub you: bool,
+    /// Epoch ms; 0 when the line has no time.
+    pub at: i64,
+    pub text: String,
+    /// The folder it was said in, where the line names it.
+    pub cwd: String,
+}
+
+/// What a transcript line says: a prompt or an answer's text. `None` for tool
+/// calls and their results, a subagent's lines and clash's or the CLI's own
+/// notices.
+pub fn said(line: &str) -> Option<Said> {
+    let v = serde_json::from_str::<Value>(line).ok()?;
+    let flag = |k: &str| v.get(k).and_then(Value::as_bool) == Some(true);
+    if flag("isSidechain") || flag("isMeta") || flag("isCompactSummary") {
+        return None;
+    }
+    let msg = v.get("message")?;
+    let you = match role_of(v.get("type").and_then(Value::as_str)?, msg)? {
+        "user" => true,
+        "assistant" => false,
+        _ => return None,
+    };
+    let content = msg.get("content")?;
+    let results = content.as_array().is_some_and(|items| {
+        items
+            .iter()
+            .any(|i| i.get("type").and_then(Value::as_str) == Some("tool_result"))
+    });
+    if results || v.pointer("/origin/kind").and_then(Value::as_str) == Some("task-notification") {
+        return None;
+    }
+    let mut text = text_of(content);
+    if you {
+        text = clean_prompt(&text);
+        if is_noise(&text) || interruption(&text).is_some() || local_output(&text).is_some() {
+            return None;
+        }
+    }
+    (!text.trim().is_empty()).then(|| Said {
+        you,
+        at: stamp(&v).or_else(|| stamp(msg)).unwrap_or(0),
+        text,
+        cwd: v
+            .get("cwd")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+    })
+}
+
 fn parse<'a>(
     lines: impl IntoIterator<Item = &'a str>,
     roots: &Roots,
@@ -159,10 +223,8 @@ fn parse<'a>(
         let Some(msg) = v.get("message") else {
             continue;
         };
-        let role = match kind {
-            "user" | "assistant" => kind,
-            "message" => msg.get("role").and_then(Value::as_str).unwrap_or(""),
-            _ => continue,
+        let Some(role) = role_of(kind, msg) else {
+            continue;
         };
         if !own && sidechain {
             continue;

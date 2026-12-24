@@ -17,8 +17,11 @@ pub struct SlashCommand {
     /// Without the slash: `compact`, `plugin:skill`, `frontend:test`.
     pub name: String,
     pub description: String,
-    /// `builtin`, `skill`, `plugin` or `command`.
+    /// `builtin`, `skill`, `plugin`, `command` or `saved`.
     pub source: &'static str,
+    /// A saved prompt's own words: what picking it types.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 fn builtin(name: &str, description: &str) -> SlashCommand {
@@ -26,6 +29,7 @@ fn builtin(name: &str, description: &str) -> SlashCommand {
         name: name.into(),
         description: description.into(),
         source: "builtin",
+        text: None,
     }
 }
 
@@ -58,6 +62,7 @@ pub fn parse_command_file(rel: &Path, content: &str, source: &'static str) -> Op
         description: command_description(content),
         name: parts.join(":"),
         source,
+        text: None,
     })
 }
 
@@ -193,6 +198,7 @@ mod tests {
             name: n.into(),
             description: String::new(),
             source: s,
+            text: None,
         };
         let got = merge(
             vec![cmd("compact", "builtin"), cmd("help", "builtin")],

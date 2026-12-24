@@ -403,58 +403,11 @@ function firstChangedLine(f) {
   return 1;
 }
 
-/// A file's hunks in the current layout, word changes marked. Rows that start
-/// a run of changes carry `dv-start` — what F7 steps through.
+/// A file's hunks in the current layout (`DiffView.fileBodyHtml`).
 function buildDiffFileBody(f, status) {
   const body = document.createElement("div");
   body.className = "dv-file-body";
-  if (f.binary || !f.hunks.length) {
-    const note = f.binary
-      ? "Binary file"
-      : status === "renamed"
-        ? "Renamed, content unchanged"
-        : status === "added"
-          ? "Empty or too large to show"
-          : "Mode change only";
-    body.innerHTML = `<div class="dv-note">${escapeHtml(note)}</div>`;
-    return body;
-  }
-  const split = diffPrefs.mode === "split";
-  const html = [];
-  const num = (n) => `<span class="dv-ln">${n ?? ""}</span>`;
-  for (const h of f.hunks) {
-    const m = /^(@@[^@]*@@)(.*)$/.exec(h.header);
-    html.push(
-      `<div class="dv-hunk"><span>${escapeHtml(m ? m[1] : h.header)}</span><span class="dim">${escapeHtml(m ? m[2] : "")}</span></div>`
-    );
-    const marks = DiffView.hunkWordMarks(h.lines);
-    const text = (k) => DiffView.markedHtml(h.lines[k].text, marks.get(k));
-    if (!split) {
-      h.lines.forEach((l, k) => {
-        const start = l.kind !== "ctx" && (k === 0 || h.lines[k - 1].kind === "ctx");
-        const sign = l.kind === "add" ? "+" : l.kind === "del" ? "−" : " ";
-        html.push(
-          `<div class="dv-row ${l.kind}${start ? " dv-start" : ""}" data-ln="${DiffView.editLineFor(h.lines, k)}">${num(l.oldNo)}${num(l.newNo)}<span class="dv-sign">${sign}</span><span class="dv-code">${text(k)}</span></div>`
-        );
-      });
-    } else {
-      let prevCtx = true;
-      for (const r of DiffView.splitRows(h.lines)) {
-        const ctx = r.left !== null && r.left === r.right;
-        const half = (k, side) => {
-          if (k === null) return `<div class="dv-half empty"><span class="dv-ln"></span><span class="dv-code"></span></div>`;
-          const l = h.lines[k];
-          const kind = ctx ? "ctx" : l.kind;
-          return `<div class="dv-half ${kind}" data-ln="${DiffView.editLineFor(h.lines, k)}">${num(side === "old" ? l.oldNo : l.newNo)}<span class="dv-code">${text(k)}</span></div>`;
-        };
-        html.push(
-          `<div class="dv-row split${!ctx && prevCtx ? " dv-start" : ""}">${half(r.left, "old")}${half(r.right, "new")}</div>`
-        );
-        prevCtx = ctx;
-      }
-    }
-  }
-  body.innerHTML = html.join("");
+  body.innerHTML = DiffView.fileBodyHtml(f, status, diffPrefs.mode);
   return body;
 }
 

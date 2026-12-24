@@ -102,6 +102,17 @@ included, and a workflow round or a keeper stopped by one offers to go on with
 another agent CLI: `docs/workflows.md` → *Usage limits*, `docs/keepers.md` →
 *Agent and model*.
 
+**Continue when it resets.** When the reset time is known and the session still
+runs, its inbox row and card, its `⋯` menu and its conversation offer to go on
+by themselves (the phone too). It queues one follow-up (`RESUME_TEXT`, *continue
+where you left off*), which goes in a minute after the reset
+(`RESET_MARGIN_MS`; `limitHold` in `status-info.js` mirrors it). Any other
+follow-up queued for the session waits for the same moment
+(`prompt_queue::held_until`): sent sooner, it would be refused and lost. Only
+the queue is held, so a message you send yourself still goes at once. The queue
+lives in memory: a clash that restarts before the reset forgets it. Claude Code
+is the only agent whose limits carry a reset time.
+
 ## Session cache
 
 Each agent CLI's `SessionStore` may cache what it loads (Claude Code's holds a

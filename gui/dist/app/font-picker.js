@@ -544,6 +544,12 @@ document.addEventListener("keydown", (e) => {
     if (state.activeTab) closeTab(state.activeTab);
     return;
   }
+  // By its place on the keyboard: ⌥ turns the letter into another character.
+  if (e.metaKey && e.altKey && !e.shiftKey && e.code === "KeyF") {
+    e.preventDefault();
+    openConversationSearch();
+    return;
+  }
   if (e.metaKey && e.key === "f") {
     e.preventDefault();
     $("search").focus();

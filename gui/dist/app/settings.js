@@ -1238,6 +1238,7 @@ function syncInsightsSettingsUi(cfg) {
   state.insightsSettings = cfg;
   $("set-insights-enabled").checked = !!cfg.enabled;
   $("set-insights-days").value = String(cfg.days ?? 14);
+  $("set-insights-alert").value = String(cfg.dailyAlert ?? 0);
   const every = $("set-insights-every");
   const current = cfg.everyDays ?? 7;
   every.innerHTML = "";
@@ -1263,7 +1264,7 @@ async function fillInsightsModels(cfg) {
 }
 async function setInsightsSettings(patch) {
   try {
-    syncInsightsSettingsUi(await invoke("set_insights_settings", patch));
+    syncInsightsSettingsUi(await invoke("set_insights_settings", { patch }));
   } catch (e) {
     uiAlert(`Insights: ${e}`);
     invoke("get_insights_settings").then(syncInsightsSettingsUi).catch(() => {});
@@ -1279,6 +1280,12 @@ $("set-insights-days").addEventListener("change", () => {
     return;
   }
   setInsightsSettings({ days });
+});
+$("set-insights-alert").addEventListener("change", () => {
+  const n = Number($("set-insights-alert").value);
+  if (Number.isInteger(n) && n >= 0 && n <= 100000) return setInsightsSettings({ dailyAlert: n });
+  uiAlert("The daily amount is a whole number of dollars, 0 for no alert.");
+  $("set-insights-alert").value = String((state.insightsSettings && state.insightsSettings.dailyAlert) || 0);
 });
 $("set-insights-every").addEventListener("change", () => setInsightsSettings({ everyDays: Number($("set-insights-every").value) }));
 $("set-insights-exclude").addEventListener("change", () => setInsightsSettings({ exclude: $("set-insights-exclude").value.trim() }));

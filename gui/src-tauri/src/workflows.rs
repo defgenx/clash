@@ -245,10 +245,7 @@ pub(crate) async fn list_workflow_items(
         })
         .collect();
     if !events.is_empty() {
-        let focused = app
-            .get_webview_window("main")
-            .and_then(|w| w.is_focused().ok())
-            .unwrap_or(false);
+        let focused = crate::window_focused(&app);
         for ev in events {
             let review = (ev.from == WorkflowStatus::Reviewing)
                 .then(|| {

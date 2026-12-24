@@ -12,6 +12,7 @@ pub mod cloudflared;
 pub mod config;
 /// What `application::connections` judges, and each connection's check.
 pub mod connections;
+pub mod conversation_search;
 pub mod daemon;
 pub mod detached;
 pub mod disk_space;
@@ -45,6 +46,7 @@ pub mod process_scan;
 pub mod proposals;
 pub mod provider_keys;
 pub mod resources;
+pub mod saved_prompts;
 /// The tracker clients' shared POST (`jira`, `linear`); GUI-only like them.
 pub mod secure_post;
 pub mod session_ops;

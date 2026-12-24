@@ -80,6 +80,10 @@
           primary: one ? choices[0] : { ...OPEN, label: "Answer it" },
         };
       }
+      if (r.band === B.errored && r.limited && can && words().limitHold(s, ctx.now)) {
+        const later = { label: "Continue when it resets", op: { op: "session", what: "resume-later" } };
+        return { ...base, kind: "error", tone: "err", sessionId: id, text: `stopped on its usage limit until ${words().clockWords(s.limit.resetsAt, ctx.now)}.`, acts: [later, OPEN], primary: later };
+      }
       if (r.band === B.errored) {
         if (r.limited || !can) return { ...base, kind: "open", tone: "err", sessionId: id, text: r.limited ? "stopped on its usage limit." : "errored.", acts: [OPEN], primary: OPEN };
         const resume = s.is_running ? { label: "Reload", op: { op: "session", what: "reload" } } : { label: "Resume", op: { op: "session", what: "start" } };
@@ -167,7 +171,7 @@
   function streamView({ rows = [], sessions = [], workflows = [], since = 0, now = Date.now(), later = {}, record = [], prompts = new Map(), answers = new Map(), actions = true } = {}) {
     const { active, snoozed } = att().splitSnoozed(rows, later, now);
     const b = brief().briefingView({ rows: active, sessions, since, now });
-    const ctx = { prompts, answers, sessions, workflows, actions };
+    const ctx = { prompts, answers, sessions, workflows, actions, now };
     const cards = active.slice(0, MAX_CARDS).map((r) => cardOf(r, ctx));
     const oldest = active.reduce((m, r) => (r.since && (!m || r.since < m) ? r.since : m), 0);
     return {

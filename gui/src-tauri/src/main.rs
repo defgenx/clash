@@ -256,6 +256,26 @@ fn native_notify(title: &str, body: &str) {
     }
 }
 
+/// Whether the person is looking at clash.
+pub(crate) fn window_focused(app: &tauri::AppHandle) -> bool {
+    app.get_webview_window("main")
+        .and_then(|w| w.is_focused().ok())
+        .unwrap_or(false)
+}
+
+/// Tell the person something no session said: a toast in the window, and a
+/// desktop notification when it is in the background and they are on.
+fn tell(app: &tauri::AppHandle, title: &str, body: &str) {
+    let _ = app.emit("clash-notice", format!("{title}: {body}"));
+    let on = app
+        .state::<GuiState>()
+        .notify_enabled
+        .load(std::sync::atomic::Ordering::Relaxed);
+    if on && !window_focused(app) {
+        native_notify(title, body);
+    }
+}
+
 /// Payload for `prompt-delivered` events: a queued follow-up just went to a
 /// session's PTY (or failed to). The frontend toasts it and repaints the
 /// per-row queue counts.
@@ -355,7 +375,11 @@ async fn list_sessions(
         let due = if spaced {
             let prev = fresh_prev_statuses(&state);
             let mut q = state.prompt_queue.lock().unwrap();
-            q.take_due(|id| prev.get(id).copied(), &sessions)
+            q.take_due(
+                |id| prev.get(id).copied(),
+                &sessions,
+                clash::infrastructure::clock::now_ms(),
+            )
         } else {
             Vec::new()
         };
@@ -399,10 +423,7 @@ async fn list_sessions(
     }
     insights::tick(&app);
 
-    let focused = app
-        .get_webview_window("main")
-        .and_then(|w| w.is_focused().ok())
-        .unwrap_or(false);
+    let focused = window_focused(&app);
     let mut phone = Vec::new();
     let mut keeper_runs = Vec::new();
     // Sessions whose item is waiting for you: the item's own notice says so.
@@ -971,6 +992,40 @@ fn queue_prompt(
         Ok(()) => Ok(q.count(&session_id)),
         Err(e) => Err(e.reason()),
     }
+}
+
+/// Every past conversation holding a message with all of `query`'s words
+/// (`clash::infrastructure::conversation_search`).
+#[tauri::command]
+async fn search_conversations(
+    state: State<'_, GuiState>,
+    query: String,
+) -> Result<clash::application::conversation_search::SearchReport, String> {
+    let cfg = state.config.get();
+    try_blocking(move || {
+        Ok(clash::infrastructure::conversation_search::search(
+            &cfg, &query,
+        ))
+    })
+    .await
+}
+
+/// *Continue when it resets*: have a session stopped on its usage limit go on
+/// by itself after the reset. Answers when (epoch ms).
+#[tauri::command]
+fn resume_after_limit(state: State<'_, GuiState>, session_id: String) -> Result<i64, String> {
+    resume_later(&state, &session_id)
+}
+
+/// What `resume_after_limit` does, for the phone's route as well.
+fn resume_later(state: &GuiState, session_id: &str) -> Result<i64, String> {
+    let (session, _) =
+        displayed_session(state, session_id).ok_or("that session is no longer listed")?;
+    state
+        .prompt_queue
+        .lock()
+        .unwrap()
+        .enqueue_resume(&session, clash::infrastructure::clock::now_ms())
 }
 
 /// Every pending follow-up, keyed by session id — one call per refresh tick
@@ -4480,12 +4535,15 @@ fn main() {
             open_session,
             send_input,
             queue_prompt,
+            resume_after_limit,
+            search_conversations,
             conversation::conversation_send,
             conversation::conversation_screen,
             conversation::conversation_key,
             conversation::conversation_mode,
             conversation::conversation_dialog,
             conversation::conversation_commands,
+            conversation::edit_saved_prompt,
             conversation::conversation_models,
             list_queued_prompts,
             cancel_queued_prompt,

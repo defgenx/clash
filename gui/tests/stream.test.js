@@ -55,6 +55,11 @@ test("an error resumes a stopped session and reloads a running one", () => {
   const limited = streamView({ rows: [row({ band: BAND.errored, limited: true })], sessions: [sess()], now: NOW }).cards[0];
   assert.equal(limited.text, "stopped on its usage limit.");
   assert.deepEqual(limited.acts.map((a) => a.label), ["Open"]);
+  // A known reset ahead: the card offers to go on then.
+  const known = sess({ limit: { message: "limit", resetsAt: NOW + 3600000 } });
+  const later = streamView({ rows: [row({ band: BAND.errored, limited: true })], sessions: [known], now: NOW }).cards[0];
+  assert.deepEqual(later.acts.map((a) => a.label), ["Continue when it resets", "Open"]);
+  assert.deepEqual(later.primary.op, { op: "session", what: "resume-later" });
 });
 
 test("a finished turn quotes its answer and takes a reply", () => {

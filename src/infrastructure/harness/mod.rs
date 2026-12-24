@@ -9,6 +9,8 @@ pub mod claude;
 pub mod hermes;
 pub mod omp;
 
+use crate::application::conversation_search::{Query, SearchReport};
+use crate::infrastructure::conversation_search::Limit;
 use std::path::{Path, PathBuf};
 
 use crate::application::activity::SeenModel;
@@ -89,6 +91,9 @@ pub trait Runtime: Sync {
     fn usage(&self, _home: &Path, _from_ms: i64) -> Vec<SessionUsage> {
         Vec::new()
     }
+    /// Its conversations in `home` that answer `query`
+    /// (`infrastructure::conversation_search`).
+    fn search(&self, home: &Path, query: &Query, limit: &Limit) -> SearchReport;
     /// An API key for `provider` (`openrouter`) the CLI keeps in `home`.
     fn provider_key(&self, _home: &Path, _provider: &str) -> Option<String> {
         None

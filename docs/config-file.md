@@ -152,6 +152,7 @@ webhooks = false           # desktop: accept signed keeper webhooks on the remot
 enabled = false            # read your recent conversations and have an agent suggest keepers, items, skills, instructions
 days = 14                  # days of history the miner reads (3–60)
 every_days = 7             # a run on its own every N days while the GUI runs (0–90); 0 = only when asked
+daily_alert = 0            # tell me when a day's usage passes this many US$ at list prices (0–100000); 0 = never
 exclude = ""               # comma-separated path prefixes never read, e.g. "~/work/secret, /private"
 agent = "claude"           # agent CLI the analyst runs on: claude | omp | hermes
 model = ""                 # model the analyst runs on; empty = the agent CLI's own default

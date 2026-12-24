@@ -145,7 +145,8 @@ pinned for both by `gui/tests/stream_view.test.js`).
     refuses it). A question with checkboxes, a typed answer or several
     steps opens the conversation instead;
   - an errored session offers *Resume* (stopped) or *Reload* and *Stash it*
-    (still running); one stopped on its usage limit only opens;
+    (still running); one stopped on its usage limit offers
+    *Continue when it resets* when the reset time is known, else only opens;
   - a finished turn quotes its last answer (`turns`) and takes a reply in
     place (`say`, queued when the session is not ready);
   - a workflow item with open decisions shows the first one with its
@@ -258,8 +259,8 @@ the inbox or the Sessions tab:
   sending into a turn under way is offered only with `remote.control`. The switch shows the
   terminal instead and back at any time; the phone remembers a switch to the
   terminal (`localStorage`, nothing else), and a wild session, which has a
-  terminal only, shows no switch. Not on the phone yet: subagent cards, `@`
-  file mentions and pasted images.
+  terminal only, shows no switch. The paperclip attaches photos and files. Not
+  on the phone yet: subagent cards and `@` file mentions.
 - **Its screen, live**, on the Terminal side of the switch: drawn by the desktop's terminal (xterm) with your
   terminal palette and font, filling the pane with its latest line at the
   bottom — it stays there when the dock grows or the keyboard opens. Each
@@ -316,6 +317,20 @@ the inbox or the Sessions tab:
 Anything that answers, interrupts or stops (an option, Enter, Esc, ⌃C)
 takes **a second tap** within 3 seconds: the first one arms the button and says
 *Tap again*. Moving the selection goes at once.
+
+### Changes and search
+
+- **± See its changes** (a session's ⋯ sheet, with actions on) shows the diff of
+  its folder, read-only: what is not committed, or everything since the branch
+  left the default one. *See the changes* on a workflow item shows the item's
+  own diff. Files and lines look as in the desktop's viewer
+  (`DiffView.fileBodyHtml`); a file of more than 400 changed lines starts
+  folded, and past 1 MB whole files are left out and counted.
+- **Search every conversation** appears in the Sessions tab once its filter has
+  three letters: the desktop's search
+  ([gui.md](gui.md#search-all-conversations)). A result opens its session's
+  conversation on the match; one clash no longer lists can only be opened on
+  the desktop.
 
 ### Running sessions
 
@@ -519,6 +534,8 @@ on the phone (tap the machine's name) and tap **🔔 Notifications → Turn on**
 - **A keeper's result that needs you**: when its turn ends and that run left
   something for you (*needs you* or failed), one notification says what, or
   how many. A tap opens the keeper on them, to answer or mark done.
+- **The day's usage passed your amount** (`insights.daily_alert`,
+  [insights.md](insights.md#spending-alert)): once a day; a tap opens the usage.
 - **A workflow item handed back**: a plan or a change ready for review, a
   review round finished, a draft PR to validate. Only an agent's move
   notifies, never your own click, and the agent's *finished its turn* is not
@@ -1112,7 +1129,12 @@ clash too ([Cloudflare Tunnel](#cloudflare-tunnel)).
 | `POST /api/sessions/{id}/conv-key` | token + actions | `{ "key": "esc", "shown": { question, choices } }` → 204: one named key (the `keys` list) from the Conversation view; a digit is pressed only while the question in `shown` is still the one on screen, any other key but the agent's stop key only while none is. Refusals are 409 (`screen-changed:`, `prompting:`, `stop-again:`, `foreign:`, `stopped:`); an unknown key is 400 |
 | `POST /api/sessions/{id}/conv-mode` | token + actions | `{ "mode": "plan mode" }` → the mode it ends in, as a JSON string (`conversation_mode`) |
 | `POST /api/sessions/{id}/conv-dialog` | token + actions | `{ "op": { "kind": "type", "key": "3", "text": "…" }, "shown": { … } }` → 204: an action on the dialog the question card showed, beyond a digit (`conversation_dialog`): `type` (a typed answer, one line), `submit` (a checkbox list's confirming row), `back` / `next` (the dialog's questions). Refused with `screen-changed:` (409) when the screen shows another dialog. |
-| `GET /api/sessions/{id}/commands` | token + actions | `[{ name, description, source }]` (`name` without the slash): the `/` menu of the session's agent (built-ins, skills, custom commands) |
+| `POST /api/sessions/{id}/resume-later` | token + actions | `{ at }` (epoch ms): have a session stopped on its usage limit go on after the reset; 409 when it is not, or the reset is unknown |
+| `GET /api/sessions/{id}/diff?since=branch` | token + actions | `{ text, against, more }`: the unified diff of the session's folder against `HEAD`, or since its branch left the default one; `more` counts the files left out past 1 MB. 409 with `not-a-repo:`, `no-commits:` or `missing-dir:` when there is nothing to compare |
+| `GET /api/workflows/{project}/{slug}/diff` | token + actions | the same for a workflow item, as its Diff tab shows it |
+| `GET /api/search?q=` | token + actions | `{ found, searched, total }`: the past conversations answering the query |
+| `POST /api/sessions/{id}/prompts` | token + actions | `{ was, prompt: { name, text } \| null }` → 204: save, rename or delete a saved prompt; 409 with the reason when refused |
+| `GET /api/sessions/{id}/commands` | token + actions | `[{ name, description, source, text? }]` (`name` without the slash): the `/` menu of the session's agent (built-ins, skills, custom commands) |
 | `GET /api/sessions/{id}/models` | token + actions | `[{ value, label, detail, group }]`: the models the session's agent can be switched to with its model command (`caps.modelSwitch`); empty where the agent has none |
 | `GET /api/sessions/{id}/question` | token + actions | `{ prompt, hash, mode, lines, panel }`: the numbered question on the session's screen now (`null` when none), the screen's text (`lines`, bounded) and the panel it holds in place of the input box (`panel`, empty when none), which the view reads to keep a built-in command's answer; `foreign:` or `stopped:` is 409 |
 | `GET /api/sessions/{id}/queued` | token + actions | `{ queued: ["…"] }`: the follow-ups waiting for this session, oldest first |

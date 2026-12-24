@@ -817,3 +817,12 @@ test("dropPasteText escapes like a terminal drop", () => {
   );
   assert.equal(dropPasteText(["", null, "/a"]), "/a");
 });
+
+test("saved prompts lead the menu, carry their text, and saving one is offered beside them", () => {
+  const list = [{ name: "clear", source: "builtin" }, { name: "tests", source: "saved", text: "Run the tests" }];
+  const all = c.rankCommands(list, "");
+  assert.deepEqual(all.map((r) => [r.name, r.text]), [["tests", "Run the tests"], ["clear", undefined]]);
+  assert.deepEqual(c.withSaveRow(all, "").map((r) => (r.save ? "+" : r.name)), ["tests", "+", "clear"]);
+  assert.deepEqual(c.withSaveRow([], "sa").map((r) => !!r.save), [true]);
+  assert.deepEqual(c.withSaveRow(all, "te"), all);
+});

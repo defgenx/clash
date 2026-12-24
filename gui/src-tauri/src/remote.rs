@@ -661,6 +661,9 @@ const MARKED_JS: &str = include_str!("../../dist/vendor/marked.js");
 const PURIFY_JS: &str = include_str!("../../dist/vendor/purify.js");
 const MERMAID_JS: &str = include_str!("../../dist/vendor/mermaid.min.js");
 const HIGHLIGHT_JS: &str = include_str!("../../dist/vendor/highlight.min.js");
+const WF_DIFF_JS: &str = include_str!("../../dist/wf-diff.js");
+const DIFF_VIEW_JS: &str = include_str!("../../dist/diff-view.js");
+const CONV_SEARCH_JS: &str = include_str!("../../dist/conv-search.js");
 const WF_SHARE_JS: &str = include_str!("../../dist/wf-share.js");
 const REMOTE_WF_JS: &str = include_str!("../../dist/remote-wf.js");
 const XTERM_JS: &str = include_str!("../../dist/vendor/xterm.js");
@@ -738,6 +741,10 @@ struct Source {
     workflow: Act<wf::Step, serde_json::Value>,
     /// Read one of `wf::DEVICE_DOCS` of item `<project>/<slug>`.
     doc: Act<String, String>,
+    /// The changes of a session's folder or of a workflow item.
+    diff: Act<DiffAsk, DeviceDiff>,
+    /// Every past conversation answering a query (`search_conversations`).
+    search: std::sync::Arc<dyn Fn(String) -> Fut<Result<serde_json::Value, String>> + Send + Sync>,
     keys: Act<&'static [u8], ()>,
     /// Size the session for the phone (`Some`), or give the desktop its
     /// size back (`None`).
@@ -811,6 +818,68 @@ struct Source {
     queued: Act<(), Vec<String>>,
     /// Drop one queued follow-up by position (`cancel_queued_prompt`).
     cancel_queued: Act<usize, usize>,
+    /// Go on by itself after its usage limit resets (`resume_after_limit`):
+    /// when, epoch ms.
+    resume_later: Act<(), i64>,
+    /// Save or delete a saved prompt (`edit_saved_prompt`).
+    prompts: Act<PromptEdit, ()>,
+}
+
+/// Whose changes a device reads.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum DiffAsk {
+    /// A session's folder: what is not committed, or everything since its
+    /// branch left the default one.
+    Session { branch: bool },
+    /// A workflow item, as the desktop's Diff tab shows it.
+    Item,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct DeviceDiff {
+    text: String,
+    /// What it was taken against, in words; empty for an item.
+    against: String,
+    /// Files left out past [`MAX_DIFF_BYTES`].
+    more: usize,
+}
+
+/// The largest diff a device is sent.
+const MAX_DIFF_BYTES: usize = 1024 * 1024;
+
+async fn device_diff(app: &AppHandle, key: &str, ask: DiffAsk) -> Result<DeviceDiff, String> {
+    let state = app.state::<GuiState>();
+    let (text, against) = match ask {
+        DiffAsk::Item => {
+            let (project, slug) = key.split_once('/').ok_or("bad item")?;
+            let text = crate::workflows::workflow_diff_text(&state, project, slug, None).await?;
+            (text, String::new())
+        }
+        DiffAsk::Session { branch } => {
+            let dir = crate::session_dir(&state, key)?;
+            let rev = match branch {
+                true => Some(crate::origin_default_branch(&dir).await),
+                false => None,
+            };
+            let d = crate::diff_dir(
+                dir,
+                crate::DiffRequest {
+                    target: if branch { "merge-base" } else { "head" }.to_string(),
+                    rev,
+                    untracked: true,
+                    ..Default::default()
+                },
+            )
+            .await?;
+            (d.text, d.against)
+        }
+    };
+    let (kept, more) = clash::application::diff::clip_files(&text, MAX_DIFF_BYTES);
+    Ok(DeviceDiff {
+        text: kept.to_string(),
+        against,
+        more,
+    })
 }
 
 /// What a device may do to a keeper.
@@ -876,6 +945,8 @@ fn gui_source(app: AppHandle) -> Source {
     let for_item = app.clone();
     let for_workflow = app.clone();
     let for_doc = app.clone();
+    let for_diff = app.clone();
+    let for_search = app.clone();
     let for_control = app.clone();
     let for_push = app.clone();
     let for_max = app.clone();
@@ -905,6 +976,7 @@ fn gui_source(app: AppHandle) -> Source {
     let for_question = app.clone();
     let for_queued = app.clone();
     let for_cancel = app.clone();
+    let for_resume = app.clone();
     let source = Source {
         turns: std::sync::Arc::new(move |id, query| {
             let app = for_turns.clone();
@@ -996,6 +1068,13 @@ fn gui_source(app: AppHandle) -> Source {
         cancel_queued: std::sync::Arc::new(move |id, index| {
             let app = for_cancel.clone();
             Box::pin(async move { crate::cancel_queued(&app.state::<GuiState>(), &id, index) })
+        }),
+        prompts: std::sync::Arc::new(|_, e: PromptEdit| {
+            Box::pin(crate::conversation::edit_saved_prompt(e.was, e.prompt))
+        }),
+        resume_later: std::sync::Arc::new(move |id, ()| {
+            let app = for_resume.clone();
+            Box::pin(async move { crate::resume_later(&app.state::<GuiState>(), &id) })
         }),
         teams: std::sync::Arc::new(move || {
             let app = for_teams.clone();
@@ -1248,6 +1327,17 @@ fn gui_source(app: AppHandle) -> Source {
                 )
             })
         }),
+        diff: std::sync::Arc::new(move |key, ask| {
+            let app = for_diff.clone();
+            Box::pin(async move { device_diff(&app, &key, ask).await })
+        }),
+        search: std::sync::Arc::new(move |query| {
+            let app = for_search.clone();
+            Box::pin(async move {
+                let found = crate::search_conversations(app.state::<GuiState>(), query).await?;
+                serde_json::to_value(found).map_err(|e| e.to_string())
+            })
+        }),
         actions: std::sync::Arc::new(move || {
             for_actions.state::<GuiState>().config.get().remote.actions
         }),
@@ -1367,6 +1457,8 @@ fn detach_actions(mut s: Source) -> Source {
     s.conv_mode = detached(s.conv_mode);
     s.conv_dialog = detached(s.conv_dialog);
     s.cancel_queued = detached(s.cancel_queued);
+    s.resume_later = detached(s.resume_later);
+    s.prompts = detached(s.prompts);
     s.stash = detached(s.stash);
     s
 }
@@ -1524,6 +1616,15 @@ pub(crate) fn pages<S: Clone + Send + Sync + 'static>() -> Router<S> {
             "/remote/wf-pipeline.js",
             get(|| async { page(PIPELINE_JS, JS) }),
         )
+        .route("/remote/wf-diff.js", get(|| async { page(WF_DIFF_JS, JS) }))
+        .route(
+            "/remote/diff-view.js",
+            get(|| async { page(DIFF_VIEW_JS, JS) }),
+        )
+        .route(
+            "/remote/conv-search.js",
+            get(|| async { page(CONV_SEARCH_JS, JS) }),
+        )
         .route("/remote/keepers.js", get(|| async { page(KEEPERS_JS, JS) }))
         .route("/remote/wf-prs.js", get(|| async { page(PRS_JS, JS) }))
         .route("/remote/icons.js", get(|| async { page(ICONS_JS, JS) }))
@@ -1610,6 +1711,15 @@ fn router(source: Source) -> Router {
             "/api/workflows/{project}/{slug}/docs/{doc}",
             get(api_workflow_doc).options(preflight),
         )
+        .route(
+            "/api/workflows/{project}/{slug}/diff",
+            get(api_workflow_diff).options(preflight),
+        )
+        .route(
+            "/api/sessions/{id}/diff",
+            get(api_session_diff).options(preflight),
+        )
+        .route("/api/search", get(api_search).options(preflight))
         .route("/api/status", get(api_status).options(preflight))
         .route("/api/state", get(api_state).options(preflight))
         .route("/api/inbox/read", post(api_inbox_read).options(preflight))
@@ -1665,6 +1775,14 @@ fn router(source: Source) -> Router {
         .route(
             "/api/sessions/{id}/queued/cancel",
             post(api_queued_cancel).options(preflight),
+        )
+        .route(
+            "/api/sessions/{id}/resume-later",
+            post(api_resume_later).options(preflight),
+        )
+        .route(
+            "/api/sessions/{id}/prompts",
+            post(api_prompts).options(preflight),
         )
         .route("/api/sessions/{id}/keys", post(api_keys).options(preflight))
         .route(
@@ -2110,6 +2228,11 @@ fn refuse(src: &Source, headers: &HeaderMap, target: Target) -> Option<Response>
         return Some(cors((StatusCode::NOT_FOUND, what).into_response()));
     }
     None
+}
+
+/// 409 with why: the page shows the reason as it is.
+fn conflict(reason: String) -> Response {
+    cors((StatusCode::CONFLICT, reason).into_response())
 }
 
 fn failed(e: String) -> Response {
@@ -2632,7 +2755,7 @@ fn too_long(text: &str) -> Option<Response> {
 fn conversation_answer<T: Serialize>(result: Result<T, String>) -> Response {
     match result {
         Ok(v) => cors(axum::Json(v).into_response()),
-        Err(e) if input::is_refusal(&e) => cors((StatusCode::CONFLICT, e).into_response()),
+        Err(e) if input::is_refusal(&e) => conflict(e),
         Err(e) => failed(e),
     }
 }
@@ -2898,7 +3021,49 @@ async fn api_queued_cancel(
     }
     match (src.cancel_queued)(id, body.index).await {
         Ok(queued) => cors(axum::Json(serde_json::json!({ "queued": queued })).into_response()),
-        Err(e) => cors((StatusCode::CONFLICT, e).into_response()),
+        Err(e) => conflict(e),
+    }
+}
+
+/// *Continue when it resets*, for a session stopped on its usage limit; one
+/// that is not is 409.
+async fn api_resume_later(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
+        return r;
+    }
+    match (src.resume_later)(id, ()).await {
+        Ok(at) => cors(axum::Json(serde_json::json!({ "at": at })).into_response()),
+        Err(e) => conflict(e),
+    }
+}
+
+/// `edit_saved_prompt`'s arguments.
+#[derive(Debug, serde::Deserialize)]
+struct PromptEdit {
+    #[serde(default)]
+    was: String,
+    #[serde(default)]
+    prompt: Option<clash::application::saved_prompts::SavedPrompt>,
+}
+
+/// Save or delete one of the `/` menu's saved prompts; a refused one is 409
+/// with the reason.
+async fn api_prompts(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<PromptEdit>,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
+        return r;
+    }
+    match (src.prompts)(id, body).await {
+        Ok(()) => cors(StatusCode::NO_CONTENT.into_response()),
+        Err(e) => conflict(e),
     }
 }
 
@@ -3352,7 +3517,7 @@ async fn api_workflow_action(
     };
     let step = match wf::plan(op, &item) {
         Ok(step) => step,
-        Err(e) => return cors((StatusCode::CONFLICT, e).into_response()),
+        Err(e) => return conflict(e),
     };
     match (src.workflow)(key, step).await {
         Ok(v) => cors(axum::Json(v).into_response()),
@@ -3362,6 +3527,69 @@ async fn api_workflow_action(
 
 /// An item document, read-only: like `/api/state`, it needs the token but
 /// not `remote.actions`; the name must be one of `wf::DEVICE_DOCS`.
+async fn api_workflow_diff(
+    AxState(src): AxState<Source>,
+    AxPath((project, slug)): AxPath<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    let key = format!("{project}/{slug}");
+    if let Some(r) = refuse(&src, &headers, Target::Item(&key)) {
+        return r;
+    }
+    diff_answer((src.diff)(key, DiffAsk::Item).await)
+}
+
+#[derive(serde::Deserialize)]
+struct DiffQuery {
+    /// `branch`: since it left the default branch; else what is uncommitted.
+    #[serde(default)]
+    since: String,
+}
+
+/// The changes in a session's folder.
+async fn api_session_diff(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    axum::extract::Query(q): axum::extract::Query<DiffQuery>,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
+        return r;
+    }
+    let branch = q.since == "branch";
+    diff_answer((src.diff)(id, DiffAsk::Session { branch }).await)
+}
+
+/// A folder with nothing to compare (`not-a-repo:` and its like) is 409 with
+/// its reason, which the page words as the desktop does.
+fn diff_answer(result: Result<DeviceDiff, String>) -> Response {
+    match result {
+        Ok(d) => cors(axum::Json(d).into_response()),
+        Err(e) => conflict(e),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct SearchQuery {
+    #[serde(default)]
+    q: String,
+}
+
+/// Search every past conversation: gated like the conversations themselves.
+async fn api_search(
+    AxState(src): AxState<Source>,
+    headers: HeaderMap,
+    axum::extract::Query(q): axum::extract::Query<SearchQuery>,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::New) {
+        return r;
+    }
+    match (src.search)(q.q.chars().take(200).collect()).await {
+        Ok(v) => cors(axum::Json(v).into_response()),
+        Err(e) => failed(e),
+    }
+}
+
 async fn api_workflow_doc(
     AxState(src): AxState<Source>,
     AxPath((project, slug, doc)): AxPath<(String, String, String)>,
@@ -4565,6 +4793,21 @@ pub(crate) mod tests {
                 Box::pin(async { Ok(serde_json::json!({ "session": null })) })
             }),
             doc: Arc::new(|_, doc| Box::pin(async move { Ok(format!("# {doc}")) })),
+            diff: Arc::new(|key, ask| {
+                Box::pin(async move {
+                    match ask {
+                        DiffAsk::Session { branch: true } => Err("not-a-repo: /x".into()),
+                        _ => Ok(DeviceDiff {
+                            text: format!("diff of {key}"),
+                            against: "HEAD".into(),
+                            more: 0,
+                        }),
+                    }
+                })
+            }),
+            search: Arc::new(|q| {
+                Box::pin(async move { Ok(serde_json::json!({ "found": [{ "snippet": q }] })) })
+            }),
             decide: Arc::new(|key, (id, answer)| {
                 LOG.lock()
                     .unwrap()
@@ -4660,6 +4903,15 @@ pub(crate) mod tests {
                     }
                 })
             }),
+            prompts: Arc::new(|_, e| {
+                Box::pin(async move {
+                    match e.prompt {
+                        Some(p) if p.text.is_empty() => Err("Write the prompt to save.".into()),
+                        _ => Ok(()),
+                    }
+                })
+            }),
+            resume_later: Arc::new(|_, ()| Box::pin(async { Ok(1_796_414_460_000) })),
         }
     }
 
@@ -4691,7 +4943,9 @@ pub(crate) mod tests {
             ("GET", "/api/sessions/s1/models", ""),
             ("GET", "/api/sessions/s1/question", ""),
             ("GET", "/api/sessions/s1/queued", ""),
+            ("GET", "/api/sessions/s1/diff", ""),
             ("POST", "/api/sessions/s1/queued/cancel", r#"{"index":0}"#),
+            ("POST", "/api/sessions/s1/resume-later", "{}"),
         ];
         // The scripts the phone's Conversation view shares with the desktop.
         for script in ["icons.js", "conversation.js", "composer.js", "conv-view.js"] {
@@ -4813,6 +5067,29 @@ pub(crate) mod tests {
         assert_eq!((code, body.contains("\"queued\":1")), (200, true));
         assert_eq!(cancel(r#"{"index":7}"#).await.0, 409);
         assert_eq!(cancel(r#"{"index":-1}"#).await.0, 422);
+        let prompts = "/api/sessions/s1/prompts";
+        let save = r#"{"was":"","prompt":{"name":"tests","text":"run them"}}"#;
+        assert_eq!(raw(&on, "POST", prompts, &token, save).await.0, 204);
+        let empty = r#"{"prompt":{"name":"tests","text":""}}"#;
+        let (code, body) = raw(&on, "POST", prompts, &token, empty).await;
+        assert_eq!((code, body.as_str()), (409, "Write the prompt to save."));
+        // The changes, and the search over every conversation.
+        let (code, body) = raw(&on, "GET", "/api/sessions/s1/diff", &token, "").await;
+        assert_eq!((code, body.contains("diff of s1")), (200, true));
+        let (code, body) = raw(&on, "GET", "/api/sessions/s1/diff?since=branch", &token, "").await;
+        assert_eq!((code, body.as_str()), (409, "not-a-repo: /x"));
+        assert_eq!(
+            raw(&on, "GET", "/api/search?q=kafka", "nope", "").await.0,
+            401
+        );
+        assert_eq!(
+            raw(&off, "GET", "/api/search?q=kafka", &token, "").await.0,
+            403
+        );
+        let (code, body) = raw(&on, "GET", "/api/search?q=kafka%20lag", &token, "").await;
+        assert_eq!((code, body.contains("kafka lag")), (200, true));
+        let (code, body) = raw(&on, "POST", "/api/sessions/s1/resume-later", &token, "{}").await;
+        assert_eq!((code, body.contains("1796414460000")), (200, true));
     }
 
     /// A keeper's webhook needs no device token but a signature; the keeper
@@ -5850,6 +6127,11 @@ pub(crate) mod tests {
             "async fn api_scroll(",
             "async fn api_fit(",
             "async fn api_followup(",
+            "async fn api_resume_later(",
+            "async fn api_prompts(",
+            "async fn api_session_diff(",
+            "async fn api_workflow_diff(",
+            "async fn api_search(",
             "async fn api_keeper_call(",
             "async fn api_keeper_pause(",
             "async fn api_keeper_clear(",

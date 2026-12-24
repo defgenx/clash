@@ -51,6 +51,9 @@
       const answer = F.answers[sessionId];
       return answer ? { stamp: "harness", turns: [{ prompt: "", answer, steps: [] }] } : null;
     },
+    conversation_commands: () => [...F.savedPrompts.map((p) => ({ name: p.name, description: p.text.split("\n")[0], source: "saved", text: p.text })), { name: "compact", description: "Summarize the conversation so far", source: "builtin" }, { name: "review", description: "Review a pull request", source: "command" }],
+    edit_saved_prompt: () => null,
+    search_conversations: ({ query }) => ({ found: F.found, searched: 1362, total: 1362, query }),
     get_subagent_cards: ({ sessionId }) => F.subagentCards[sessionId] || [],
     // A made-up screenshot, drawn here so the harness ships no image.
     get_session_image: ({ image }) => {
@@ -122,7 +125,7 @@
     insights_list: () => null,
     insights_usage: () => F.usage,
     insights_usage_live: () => F.usageLive,
-    get_insights_settings: () => null,
+    get_insights_settings: () => ({ enabled: true, days: 14, everyDays: 7, dailyAlert: 50, exclude: "", agent: "claude", model: "" }),
     teams_settings: () => ({ enabled: false }),
     team_presets: () => [],
     list_presets: () => [],

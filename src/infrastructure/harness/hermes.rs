@@ -5,6 +5,8 @@ pub mod store;
 use std::path::{Path, PathBuf};
 
 use super::{ran_ok, Reporting, Runtime, SessionStore, Settings};
+use crate::application::conversation_search::{Query, SearchReport};
+use crate::infrastructure::conversation_search::Limit;
 use std::time::Duration;
 
 use crate::application::agent_browser::{McpServer, McpState};
@@ -108,6 +110,10 @@ impl Runtime for Hermes {
             &dir,
             self.kind(),
         ))
+    }
+    /// One indexed database answers at once, so `limit` has nothing to stop.
+    fn search(&self, home: &Path, query: &Query, _limit: &Limit) -> SearchReport {
+        hermes::search(home, self.kind(), query)
     }
     /// From its `sessions` table, which keeps totals per session.
     fn usage(&self, home: &Path, from_ms: i64) -> Vec<SessionUsage> {

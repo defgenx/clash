@@ -152,6 +152,61 @@ const SCENES = {
     input.value = "re";
     input.oninput();
   },
+  // The search over every past conversation, and what opening a hit shows.
+  search: async () => {
+    openConversationSearch("retry tunnel");
+    await new Promise((r) => setTimeout(r, 700));
+    if (!document.querySelector(".conv-find-row mark")) throw new Error("the search shows no marked result");
+  },
+  // A hit opened: its conversation, searched, on the newest match.
+  "search-open": async () => {
+    openConversationSearch("light");
+    await new Promise((r) => setTimeout(r, 700));
+    document.querySelector(".conv-find-row").click();
+    await new Promise((r) => setTimeout(r, 1200));
+    if (document.querySelector(".conv-search").value !== "light") throw new Error("the conversation is not searched");
+  },
+  palette: () => {
+    togglePalette();
+    const input = document.querySelector("#palette input");
+    input.value = "tunnel";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    const rows = document.querySelectorAll("#palette .palette-row");
+    if (rows.length < 2 || !rows[0].classList.contains("selected")) throw new Error("the palette lists nothing");
+  },
+  // The "/" menu with saved prompts, and the form that edits one.
+  "saved-prompts": async () => {
+    setSessionFace(state.sessions.find((s) => s.is_running && s.source !== "Wild").id, "conv");
+    await new Promise((r) => setTimeout(r, 900));
+    const ta = document.querySelector(".conv-input");
+    ta.focus();
+    ta.value = "/";
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 500));
+    if (document.querySelectorAll(".conv-pal-line").length !== 2) throw new Error("the menu does not list the saved prompts");
+  },
+  "saved-prompt-form": async () => {
+    setSessionFace(state.sessions.find((s) => s.is_running && s.source !== "Wild").id, "conv");
+    await new Promise((r) => setTimeout(r, 900));
+    const ta = document.querySelector(".conv-input");
+    ta.focus();
+    ta.value = "/";
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 500));
+    document.querySelector(".conv-pal-edit").click();
+    await new Promise((r) => setTimeout(r, 200));
+    if (!document.querySelector(".conv-prompt-form")) throw new Error("the form did not stay open");
+  },
+  // A session stopped on its usage limit, offering to go on when it resets.
+  "usage-limit": async () => {
+    const s = state.sessions.find((x) => x.is_running && x.source !== "Wild");
+    const f = window.HarnessFixtures.sessions.find((x) => x.id === s.id);
+    Object.assign(f, { status: "Waiting", limit: { message: "You've hit your 5-hour limit", resetsAt: Date.now() + 2 * 3600000 } });
+    await refreshSessions();
+    setSessionFace(s.id, "conv");
+    await new Promise((r) => setTimeout(r, 900));
+    if (!document.querySelector(".conv-limit button")) throw new Error("the conversation offers nothing on its usage limit");
+  },
   // The keyboard shortcuts sheet.
   shortcuts: () => toggleShortcuts(),
   // A browser tab an agent session is using (`clash browser`).
@@ -169,6 +224,8 @@ const SCENES = {
   },
   // Settings → General, where `browser.agents` is set.
   "settings-general": () => openSettings("browser.chrome_profile"),
+  // Settings → Insights at the daily spending alert.
+  "settings-insights": () => openSettings("insights.daily_alert"),
   // Both sidebars at the narrowest their resizers allow.
   narrow: () => {
     for (const [id, w] of [["sidebar", 180], ["sidebar-right", 220]]) {

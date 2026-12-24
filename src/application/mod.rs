@@ -12,6 +12,7 @@ pub mod commands;
 /// `clash connections`). The check parsers serve the GUI's tests too.
 pub mod connections;
 pub mod conversation_input;
+pub mod conversation_search;
 pub mod decisions;
 pub mod design_pick;
 pub mod diff;
@@ -46,6 +47,7 @@ pub mod remote_helper;
 pub mod remote_workflow;
 pub mod resources;
 pub mod review_size;
+pub mod saved_prompts;
 pub mod session_list;
 pub mod session_work;
 pub mod skill_admin;

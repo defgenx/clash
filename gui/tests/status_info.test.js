@@ -56,6 +56,14 @@ test("a session at its prompt with work still running reads BACKGROUND, and says
   assert.equal(SI.backgroundWords(undefined), "");
 });
 
+test("a limited session goes on just after its reset, only while it runs", () => {
+  const s = { is_running: true, limit: { message: "limit", resetsAt: 1000 } };
+  assert.equal(SI.limitHold(s, 1000), 61000);
+  assert.equal(SI.limitHold(s, 61000), 0);
+  assert.equal(SI.limitHold({ ...s, is_running: false }, 0), 0);
+  assert.equal(SI.limitHold({ ...s, limit: { message: "limit", resetsAt: 0 } }, 0), 0);
+});
+
 test("a usage limit counts until its reset time, or until an answer clears it", () => {
   const { usageLimit } = require("../dist/status-info.js");
   const limit = { message: "You've hit your 5-hour limit · resets 9pm", resetsAt: 2000 };

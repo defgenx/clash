@@ -669,7 +669,10 @@
 
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.addEventListener("message", (e) => {
-      const to = e.data && typeof e.data.clashOpen === "string" ? openFromHash(new URL(e.data.clashOpen).hash) : null;
+      const hash = e.data && typeof e.data.clashOpen === "string" ? new URL(e.data.clashOpen).hash : "";
+      const named = tabFromHash(hash);
+      if (named) return open({ kind: named });
+      const to = openFromHash(hash);
       if (!to) return;
       pendingOpen = to;
       if (selected !== location.origin && ownMachine()) return switchTo(location.origin);
@@ -944,6 +947,14 @@
   }
 
   const loading = () => el("div", "r-empty", "Loading…");
+  /// A workflow item's route.
+  const itemPath = (item, what) => `/api/workflows/${encodeURIComponent(item.project)}/${encodeURIComponent(item.slug)}/${what}`;
+  /// Why a list is empty, under an icon.
+  function emptyNote(icon, text) {
+    const note = el("div", "r-empty");
+    note.append(el("span", "r-empty-ico", icon), document.createTextNode(text));
+    return note;
+  }
 
   // ── Inbox: the stream, or the desktop's inbox as a list ──────────────
 
@@ -1032,9 +1043,7 @@
     }
     sh.body.replaceChildren();
     if (!v.groups.length) {
-      const empty = el("div", "r-empty");
-      empty.append(el("span", "r-empty-ico", v.total ? "∅" : "☕"), document.createTextNode(v.total ? "Nothing in this section." : "Nothing is waiting on you."));
-      sh.body.append(empty);
+      sh.body.append(emptyNote(v.total ? "∅" : "☕", v.total ? "Nothing in this section." : "Nothing is waiting on you."));
       return;
     }
     for (const g of v.groups) {
@@ -1223,8 +1232,9 @@
         renderSessions(host);
       };
       const list = el("div", "r-list");
-      root.append(chips, search, list);
-      return { chips, list };
+      const deep = el("div", "r-deep-search");
+      root.append(chips, search, deep, list);
+      return { chips, deep, list };
     });
     if (!data || data.url !== selected) {
       sh.list.replaceChildren(loading());
@@ -1259,6 +1269,10 @@
       (s) => !q || `${displayName(s)} ${s.git_branch || ""} ${s.project_path || ""}`.toLowerCase().includes(q)
     );
     const mine = owned ? sessions.filter((s) => owned.has(s.id)) : sessions;
+    // The conversations themselves can be searched too.
+    sh.deep.replaceChildren();
+    const asked = sessionQuery.trim();
+    if (actionsOn() && searchable(asked)) sh.deep.append(button(`Search every conversation for “${asked}”  ›`, "r-btn wide", () => searchSheet(asked)));
     const byKeeper = (s) => !!s.keeper || /^keeper:/.test(s.started_by || "");
     const unassigned = owned ? sessions.filter((s) => !ownedAnywhere.has(s.id) && !byKeeper(s)) : [];
     sh.list.replaceChildren();
@@ -1271,9 +1285,7 @@
     for (const g of moveSections(mine)) section(g.label, g.rows, g.move);
     if (unassigned.length) section("UNASSIGNED", unassigned);
     if (!mine.length && !unassigned.length) {
-      const empty = el("div", "r-empty");
-      empty.append(el("span", "r-empty-ico", "❯_"), document.createTextNode(q ? "No session matches." : "No sessions in this workspace."));
-      sh.list.append(empty);
+      sh.list.append(emptyNote("❯_", q ? "No session matches." : "No sessions in this workspace."));
     }
   }
 
@@ -2406,6 +2418,10 @@
         tools: "hidden",
       });
     }
+    if (convOpen && convOpen.ctl && convFindNext && convFindNext.id === id) {
+      convOpen.ctl.find(convFindNext.query);
+      convFindNext = null;
+    }
     if (convOpen && Date.now() - convQueuedAt > 3000) convRefreshQueued();
   }
 
@@ -2610,6 +2626,7 @@
         sessionAct(what, id);
       };
       const mates = row.is_running ? Number(row.teammates) || 0 : 0;
+      list.append(button("± See its changes", "r-btn wide", () => sessionChanges(row)));
       const guarded = (label, cls, what, extra) => {
         const why = mates ? `its ${mates === 1 ? "teammate stops" : `${mates} teammates stop`} for good.` : extra;
         return why ? twoTap(label, cls, `Tap again — ${why}`, run(what)) : button(label, cls, run(what));
@@ -2643,6 +2660,139 @@
     else if (here && what !== "stash") startScreen();
     await tick();
   }
+
+  // ── The changes, read only (diff-view.js, the desktop's diff viewer) ───
+
+  const DIFF_OPEN_LINES = 400; // a longer file starts folded
+
+  /// The changes at `path(since)` in a sheet: `faces` are the ways to look
+  /// at them (`[value, label]`), none for a workflow item.
+  function changesSheet(title, path, faces = []) {
+    const DV = window.DiffView;
+    let since = faces.length ? faces[0][0] : "";
+    let seq = 0;
+    openSheet((host) => {
+      sheetHead(host, title);
+      const seg = el("div", "r-seg r-diff-seg");
+      const sum = el("div", "hint r-diff-sum");
+      const files = el("div", "r-diff");
+      if (faces.length) host.append(seg);
+      host.append(sum, files);
+      const load = async () => {
+        const mine = ++seq;
+        seg.replaceChildren(
+          ...faces.map(([value, label]) =>
+            button(label, value === since ? "on" : "", () => {
+              since = value;
+              load();
+            })
+          )
+        );
+        sum.textContent = "";
+        files.replaceChildren(loading());
+        const m = current();
+        const r = m ? await call(m, path(since), undefined, 20000) : { error: "no machine" };
+        if (mine !== seq || !files.isConnected) return;
+        if (!r.ok) {
+          const p = DV.diffProblem(r.message || actionError(r.status));
+          files.replaceChildren(emptyNote("∅", `${p.title}. ${p.detail}`));
+          return;
+        }
+        const list = parseUnifiedDiff(r.body.text);
+        if (!list.length) {
+          files.replaceChildren(emptyNote("✓", r.body.more ? "These changes are too large for the phone. Open them on the desktop." : since === "branch" ? "Nothing changed on this branch." : "No changes."));
+          return;
+        }
+        const stats = list.map(DV.fileStats);
+        const count = (key) => stats.reduce((n, s) => n + s[key], 0);
+        const changed = list.length + r.body.more;
+        sum.append(`${changed} file${changed === 1 ? "" : "s"} `, el("span", "add", `+${count("adds")}`), " ", el("span", "del", `−${count("dels")}`));
+        files.replaceChildren(...list.map((f) => diffFileCard(f, list.length === 1)));
+        if (r.body.more) files.append(el("p", "hint", `${r.body.more} more file${r.body.more === 1 ? " is" : "s are"} left out: too large for the phone. Open the changes on the desktop to see everything.`));
+      };
+      load();
+    });
+  }
+
+  /// One changed file: its name and counts, its lines under it when open.
+  function diffFileCard(f, only) {
+    const DV = window.DiffView;
+    const path = diffFilePath(f);
+    const status = DV.fileStatus(f);
+    const { adds, dels } = DV.fileStats(f);
+    const card = el("section", "dv-file");
+    const head = el("button", "dv-file-head");
+    head.type = "button";
+    const at = path.lastIndexOf("/") + 1;
+    const name = el("span", "dv-file-path");
+    name.append(el("b", null, path.slice(at)), el("span", "dim", at ? ` ${path.slice(0, at - 1)}` : ""));
+    const stat = el("span", "dv-file-stat");
+    stat.append(el("span", "add", `+${adds}`), el("span", "del", `−${dels}`));
+    head.append(el("span", `dv-badge s-${status}`, DV.STATUS_LETTERS[status]), name, stat);
+    const body = el("div", "dv-file-body");
+    let shown = false;
+    const show = (on) => {
+      shown = on;
+      if (on && !body.firstChild) body.innerHTML = DV.fileBodyHtml(f, status, "unified");
+      body.classList.toggle("hidden", !on);
+      card.classList.toggle("collapsed", !on);
+      head.setAttribute("aria-expanded", String(on));
+    };
+    head.onclick = () => show(!shown);
+    show(only || adds + dels <= DIFF_OPEN_LINES);
+    card.append(head, body);
+    return card;
+  }
+
+  const sessionChanges = (row) =>
+    changesSheet(`Changes in ${displayName(row)}`, (since) => `${sessionPath("diff", row.id)}?since=${since}`, [
+      ["head", "Not committed"],
+      ["branch", "This branch"],
+    ]);
+  const itemChanges = (item) => changesSheet("Changes", () => itemPath(item, "diff"));
+
+  // ── Search every past conversation ──────────────────────────────────
+
+  let searchSeq = 0;
+  /// What the conversations of that machine say about `query`, in a sheet.
+  function searchSheet(query) {
+    const mine = ++searchSeq;
+    openSheet((host) => {
+      sheetHead(host, `“${query}”`);
+      const list = el("div", "r-found");
+      const foot = el("p", "hint", "");
+      host.append(list, foot);
+      list.append(loading());
+      (async () => {
+        const m = current();
+        const r = m ? await call(m, `/api/search?q=${encodeURIComponent(query)}`, undefined, 25000) : { error: "no machine" };
+        if (mine !== searchSeq || !list.isConnected) return;
+        if (!r.ok) {
+          list.replaceChildren(emptyNote("∅", r.status === 404 ? "That clash is too old to search its conversations." : r.message || actionError(r.status)));
+          return;
+        }
+        foot.textContent = foundSummary(r.body);
+        list.replaceChildren(...r.body.found.map((f) => searchRow(f, query)));
+      })();
+    });
+  }
+
+  /// A result, which opens its session's conversation on what was found.
+  function searchRow(f, query) {
+    const s = sessionRowOf(f.id);
+    const row = foundRow(f, query, s && displayName(s));
+    // A conversation clash no longer lists has no route here to read it by.
+    row.disabled = !s || !!s.wild_pid;
+    if (row.disabled) row.append(el("span", "conv-find-where", "No longer in the list: open it from the desktop"));
+    row.onclick = () => {
+      convFindNext = { id: f.id, query };
+      facePick = "conv"; // for this visit: the device keeps its own choice
+      open({ kind: "session", id: f.id });
+    };
+    return row;
+  }
+  /// What the next conversation opened is to be searched for.
+  let convFindNext = null;
 
   // ── A new session: a folder of that machine, a name, an agent ──────────
 
@@ -2715,9 +2865,7 @@
     }
     shell(host, (root) => {
       if (!actionsOn()) {
-        const empty = el("div", "r-empty");
-        empty.append(el("span", "r-empty-ico", "🔒"), document.createTextNode("Actions are off on that clash: turn on Settings › Remote access › Allow actions."));
-        root.append(empty);
+        root.append(emptyNote("🔒", "Actions are off on that clash: turn on Settings › Remote access › Allow actions."));
         return;
       }
       const session = newSessionForm();
@@ -2887,9 +3035,7 @@
     }
     const { presets } = teamCards(r.body);
     if (!presets.length) {
-      const empty = el("div", "r-empty");
-      empty.append(el("span", "r-empty-ico", "⚇"), document.createTextNode("No team preset on that machine yet. Presets are made on the desktop: ⚇ Teams › New team."));
-      box.replaceChildren(empty);
+      box.replaceChildren(emptyNote("⚇", "No team preset on that machine yet. Presets are made on the desktop: ⚇ Teams › New team."));
       return;
     }
     buildTeamForm(box, presets);
@@ -3129,7 +3275,7 @@
     const m = current();
     if (!m) return false;
     b.disabled = true;
-    const path = `/api/workflows/${encodeURIComponent(item.project)}/${encodeURIComponent(item.slug)}/action`;
+    const path = itemPath(item, "action");
     const r = await call(m, path, op, 20000);
     b.disabled = false;
     if (r.ok) {
@@ -3155,7 +3301,9 @@
       card.append(el("div", "r-card-h", "ACTIONS"));
       const grid = el("div", "r-wf-acts");
       for (const a of actions) grid.append(actionButton(item, a));
-      if (actions.length) card.append(grid);
+      const changes = actionsOn() && !["draft", "planning", "plan-review"].includes(m.status);
+      if (changes) grid.append(button("±  See the changes", "r-btn", () => itemChanges(item)));
+      if (actions.length || changes) card.append(grid);
       for (const n of notes) card.append(el("p", "hint r-card-note", n));
       if (!actionsOn()) card.append(el("p", "hint r-card-note", "Actions are off on that machine — turn on Settings › Remote access › Allow actions."));
       else if (!actions.length && !notes.length) card.append(el("p", "hint r-card-note", "Nothing to do here right now."));
@@ -3283,9 +3431,7 @@
     const list = el("div", "wf-decisions");
     root.append(list);
     if (!m.open.length && !m.settled.length) {
-      const empty = el("div", "r-empty");
-      empty.append(el("span", "r-empty-ico", "❓"), document.createTextNode("No questions — the agents haven't asked anything here."));
-      list.append(empty);
+      list.append(emptyNote("❓", "No questions — the agents haven't asked anything here."));
       return;
     }
     const iteration = (item.meta && item.meta.iteration) || 0;
@@ -3327,7 +3473,7 @@
     const k = docKey(m, name);
     const prev = docs.get(k);
     docs.set(k, { ...(prev || { name, text: "", error: "" }), loading: true, at: Date.now() });
-    const r = m ? await callText(m, `/api/workflows/${encodeURIComponent(item.project)}/${encodeURIComponent(item.slug)}/docs/${encodeURIComponent(name)}`) : { error: "no machine" };
+    const r = m ? await callText(m, itemPath(item, `docs/${encodeURIComponent(name)}`)) : { error: "no machine" };
     docs.set(k, {
       name,
       text: r.ok ? r.text : (prev && prev.text) || "",
@@ -3341,9 +3487,7 @@
 
   function renderDocs(root, item, list) {
     if (!list.length) {
-      const empty = el("div", "r-empty");
-      empty.append(el("span", "r-empty-ico", "▤"), document.createTextNode("No documents yet — the plan and the reviews show here once written."));
-      root.append(empty);
+      root.append(emptyNote("▤", "No documents yet — the plan and the reviews show here once written."));
       return;
     }
     const chips = el("div", "r-filters");
@@ -3615,9 +3759,7 @@
     if (!data) return sh.body.append(loading());
     const list = data.suggestions;
     if (!list) {
-      const empty = el("div", "r-empty");
-      empty.append(el("span", "r-empty-ico", "✦"), document.createTextNode("No open suggestion. Insights runs on the desktop; what it finds lists here."));
-      return sh.body.append(empty);
+      return sh.body.append(emptyNote("✦", "No open suggestion. Insights runs on the desktop; what it finds lists here."));
     }
     if (list.summary) {
       const box = el("div", "ins-summary");
@@ -3766,9 +3908,7 @@
     const st = keepers.settings;
     if (!st.enabled) sh.list.append(el("p", "hint r-side-note", "Keepers are off on this machine: nothing is woken or delivered until they are turned on there."));
     if (!keepers.keepers.length) {
-      const empty = el("div", "r-empty");
-      empty.append(el("span", "r-empty-ico", "◉"), document.createTextNode("No keepers yet — make one on the desktop."));
-      sh.list.append(empty);
+      sh.list.append(emptyNote("◉", "No keepers yet — make one on the desktop."));
       return;
     }
     if (!may) sh.list.append(el("p", "hint r-side-note", "Running a keeper or answering it from here needs Settings › Remote access › Allow actions on the desktop."));
@@ -4401,7 +4541,7 @@
     renderView(false, true);
   }
 
-  const decisionPath = (item, id) => `/api/workflows/${encodeURIComponent(item.project)}/${encodeURIComponent(item.slug)}/decisions/${encodeURIComponent(id)}`;
+  const decisionPath = (item, id) => itemPath(item, `decisions/${encodeURIComponent(id)}`);
 
   function openCard(item, d, iteration, jev) {
     const card = el("section", "wf-decision open");

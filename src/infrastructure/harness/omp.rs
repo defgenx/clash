@@ -7,10 +7,12 @@ use std::path::{Path, PathBuf};
 
 use super::{Reporting, Runtime, SessionStore, Settings};
 use crate::application::agent_browser::{self, McpServer, McpState};
+use crate::application::conversation_search::{Query, SearchReport};
 use crate::application::harness::ModelOption;
 use crate::application::usage::SessionUsage;
 use crate::domain::entities::AgentKind;
 use crate::infrastructure::config::Config;
+use crate::infrastructure::conversation_search::{self, Limit, Transcript};
 use crate::infrastructure::omp;
 
 pub struct Omp;
@@ -67,6 +69,13 @@ impl Runtime for Omp {
     /// An enabled API-key credential in its `agent.db`.
     fn provider_key(&self, home: &Path, provider: &str) -> Option<String> {
         crate::infrastructure::provider_keys::omp_key(home, provider)
+    }
+    fn search(&self, home: &Path, query: &Query, limit: &Limit) -> SearchReport {
+        let files = omp::list_session_files(home)
+            .into_iter()
+            .map(|(id, path)| Transcript::new(id, path))
+            .collect();
+        conversation_search::in_files(self.kind(), files, query, limit)
     }
     /// Each session's transcript, then its subagents' in the folder of the
     /// same name; billing from the credential each answer names.

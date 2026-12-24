@@ -142,6 +142,54 @@
     return out + escapeHtml(text.slice(pos));
   }
 
+  /// A file's hunks as markup, word changes marked: `mode` "split" or
+  /// unified. A row that starts a run of changes carries `dv-start` (what F7
+  /// steps through). Shared by the desktop's viewer and the phone's.
+  function fileBodyHtml(f, status, mode) {
+    const { escapeHtml } = words();
+    if (f.binary || !f.hunks.length) {
+      const note = f.binary
+        ? "Binary file"
+        : status === "renamed"
+          ? "Renamed, content unchanged"
+          : status === "added"
+            ? "Empty or too large to show"
+            : "Mode change only";
+      return `<div class="dv-note">${escapeHtml(note)}</div>`;
+    }
+    const html = [];
+    const num = (n) => `<span class="dv-ln">${n ?? ""}</span>`;
+    for (const h of f.hunks) {
+      const m = /^(@@[^@]*@@)(.*)$/.exec(h.header);
+      html.push(`<div class="dv-hunk"><span>${escapeHtml(m ? m[1] : h.header)}</span><span class="dim">${escapeHtml(m ? m[2] : "")}</span></div>`);
+      const marks = hunkWordMarks(h.lines);
+      const text = (k) => markedHtml(h.lines[k].text, marks.get(k));
+      if (mode !== "split") {
+        h.lines.forEach((l, k) => {
+          const start = l.kind !== "ctx" && (k === 0 || h.lines[k - 1].kind === "ctx");
+          const sign = l.kind === "add" ? "+" : l.kind === "del" ? "−" : " ";
+          html.push(
+            `<div class="dv-row ${l.kind}${start ? " dv-start" : ""}" data-ln="${editLineFor(h.lines, k)}">${num(l.oldNo)}${num(l.newNo)}<span class="dv-sign">${sign}</span><span class="dv-code">${text(k)}</span></div>`
+          );
+        });
+        continue;
+      }
+      let prevCtx = true;
+      for (const r of splitRows(h.lines)) {
+        const ctx = r.left !== null && r.left === r.right;
+        const half = (k, side) => {
+          if (k === null) return `<div class="dv-half empty"><span class="dv-ln"></span><span class="dv-code"></span></div>`;
+          const l = h.lines[k];
+          const kind = ctx ? "ctx" : l.kind;
+          return `<div class="dv-half ${kind}" data-ln="${editLineFor(h.lines, k)}">${num(side === "old" ? l.oldNo : l.newNo)}<span class="dv-code">${text(k)}</span></div>`;
+        };
+        html.push(`<div class="dv-row split${!ctx && prevCtx ? " dv-start" : ""}">${half(r.left, "old")}${half(r.right, "new")}</div>`);
+        prevCtx = ctx;
+      }
+    }
+    return html.join("");
+  }
+
   /// The navigator's rows: a folder tree of `paths` (in their given order of
   /// files), single-child folder chains collapsed into one row (`src/app/ui`).
   /// File rows carry the index of their path in `paths`.
@@ -372,6 +420,7 @@
     intralineRanges,
     hunkWordMarks,
     markedHtml,
+    fileBodyHtml,
     navRows,
     matchesQuery,
     targetLabel,

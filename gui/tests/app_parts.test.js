@@ -106,3 +106,21 @@ test("the load check catches a part loaded too early", () => {
   const early = [parts[settings], ...parts.filter((_, i) => i !== settings)];
   assert.ok(loadInOrder(early).some((e) => e.startsWith("app/settings.js:")));
 });
+
+test("no two shared modules put the same name on the window", () => {
+  // The later script would silently replace the earlier one's function.
+  // attention.js loads last and its parseStamp is the page's (docs/gui.md → *Attention inbox*).
+  const known = ["parseStamp"];
+  for (const page of ["index.html", "remote/index.html"]) {
+    const owner = new Map();
+    for (const [, src] of fs.readFileSync(path.join(DIST, page), "utf8").matchAll(/<script src="([\w-]+\.js)"/g)) {
+      const file = path.join(DIST, src);
+      if (!fs.existsSync(file) || !fs.readFileSync(file, "utf8").includes("Object.assign(window, api)")) continue;
+      for (const name of Object.keys(require(file))) {
+        assert.ok(!owner.has(name) || known.includes(name), `${page}: ${name} is in ${owner.get(name)} and ${src}`);
+        owner.set(name, src);
+      }
+    }
+    assert.ok(owner.size > 100, `${page}: the modules were read`);
+  }
+});

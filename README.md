@@ -45,6 +45,12 @@ the terminal-native fallback, backed by the same core.
 - **Attention inbox** — everything waiting on you (`⌘I`), as cards you answer in place.
 - **Command palette** (`⌘K` / `⇧⌘P`) — run any command or jump to a session,
   workflow item, keeper or workspace by name; `?` lists every shortcut.
+- **Search all conversations** (`⌥⌘F`) — find what was said in any past session,
+  on any agent, and open it there.
+- **Saved prompts** — keep the prompts you repeat and insert them from the `/`
+  menu, on the desktop and the phone.
+- **Usage limits and spending** — a session stopped on its limit can go on by
+  itself when it resets, and clash can tell you when a day passes an amount.
 - **Agents in the browser** — any session, on any agent CLI, reads and
   drives your Chrome (or clash's own browser) with `clash browser`, like
   Claude in Chrome with no extension: open a page, click, fill, take a

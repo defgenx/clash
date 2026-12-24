@@ -182,6 +182,20 @@ pub fn item_notice(project: &str, slug: &str, title: &str, what: &str) -> Notice
     }
 }
 
+/// The notice for a day whose usage passed the amount you set (`spent` and
+/// `amount` in dollars at list prices). A tap opens the usage.
+pub fn spending_notice(spent: f64, amount: u32) -> Notice {
+    Notice {
+        title: format!("Today's usage passed ${amount}"),
+        body: format!(
+            "{} so far, at list prices. Nothing was stopped.",
+            crate::application::usage::money(spent)
+        ),
+        tag: "spending".into(),
+        url: "/remote/#tab=insights".into(),
+    }
+}
+
 /// `s` percent-encoded for the page's hash (`remote-model.js` `openFromHash`).
 fn in_hash(s: &str) -> String {
     s.bytes()

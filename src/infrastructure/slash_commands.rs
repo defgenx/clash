@@ -38,6 +38,7 @@ pub fn for_session(
             } else {
                 "skill"
             },
+            text: None,
         })
         .collect();
     let mut commands: Vec<SlashCommand> = console

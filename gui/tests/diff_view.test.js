@@ -207,3 +207,13 @@ test("the diff command answers a missing folder, a non-repository and an empty r
   const src = D.diffProblem.toString();
   for (const prefix of ["missing-dir", "not-a-repo", "no-commits"]) assert.ok(src.includes(prefix), prefix);
 });
+
+test("a file's hunks are drawn the same for the desktop and the phone", () => {
+  const file = parseUnifiedDiff("diff --git a/x.js b/x.js\n--- a/x.js\n+++ b/x.js\n@@ -1,2 +1,2 @@ fn\n keep\n-old <b>\n+new <b>\n")[0];
+  const unified = D.fileBodyHtml(file, "modified", "unified");
+  assert.equal((unified.match(/dv-row/g) || []).length, 3);
+  assert.equal((unified.match(/dv-start/g) || []).length, 1);
+  assert.doesNotMatch(unified, /<b>/, "code is escaped");
+  assert.match(D.fileBodyHtml(file, "modified", "split"), /dv-half del/);
+  assert.match(D.fileBodyHtml({ hunks: [], binary: true }, "modified", "unified"), /Binary file/);
+});

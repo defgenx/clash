@@ -821,6 +821,14 @@
               </div>
               <p class="settings-note">What is read stays on this computer. The agent sees a digest — counts and a few short examples with keys, tokens and e-mail addresses removed — never whole conversations.</p>
             </div>
+            <div class="settings-set">
+              <div class="settings-group">Spending</div>
+              <div class="settings-card">
+                <label class="setting-row inline" data-key="insights.daily_alert"><span class="setting-label">Tell me when a day passes (US$)</span><span class="setting-hint">Here and on paired phones, once a day. Counted at list prices, a subscription's use included. Nothing is stopped. 0 is off.</span>
+                  <input id="set-insights-alert" type="number" min="0" max="100000" step="1" />
+                </label>
+              </div>
+            </div>
           </section>
           <section class="settings-tab" data-tab="decisions" data-label="Decisions" data-group="Automation" data-switch="set-jev-enabled" data-icon="target" data-about="Jev, TypeSafe's decision model, advises workflows. It can hold an automatic step back, never start one.">
             <div class="settings-set">
@@ -1298,6 +1306,7 @@
   <script src="file-search.js"></script>
   <script src="shortcuts.js"></script>
   <script src="palette.js"></script>
+  <script src="conv-search.js"></script>
   <script src="browser-agent.js"></script>
   <script src="pane-layout.js"></script>
   <script src="tab-order.js"></script>

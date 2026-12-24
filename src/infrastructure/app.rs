@@ -1385,6 +1385,7 @@ impl App {
             let due = self.state.prompt_queue.take_due(
                 |id| prev_status.get(id).copied(),
                 &self.state.store.sessions,
+                crate::infrastructure::clock::now_ms(),
             );
             delivered = due.iter().map(|d| d.session_id.clone()).collect();
             let sent =
