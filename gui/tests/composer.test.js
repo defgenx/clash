@@ -826,3 +826,9 @@ test("saved prompts lead the menu, carry their text, and saving one is offered b
   assert.deepEqual(c.withSaveRow([], "sa").map((r) => !!r.save), [true]);
   assert.deepEqual(c.withSaveRow(all, "te"), all);
 });
+
+test("the thread only scrolls up and down, and a turn's foot shrinks with a narrow one", () => {
+  const css = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "dist", "style.css"), "utf8");
+  assert.match(css, /\.conv-main \{[^}]*overflow: hidden auto;/);
+  assert.match(css, /\.conv-turn-foot \{[^}]*minmax\(min\(280px, 100%\), 1fr\)/);
+});
