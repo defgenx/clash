@@ -327,23 +327,26 @@ pub fn list_session_files(agent_dir: &Path) -> Vec<(String, PathBuf)> {
     };
     for bucket in buckets.flatten() {
         let bucket = bucket.path();
-        if !bucket.is_dir() {
-            continue;
-        }
-        let Ok(files) = std::fs::read_dir(&bucket) else {
-            continue;
-        };
-        for f in files.flatten() {
-            let path = f.path();
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            if let Some(id) = session_id_from_file_name(name) {
-                out.push((id.to_string(), path));
-            }
+        if bucket.is_dir() {
+            out.extend(bucket_files(&bucket));
         }
     }
     out
+}
+
+/// The session files of one bucket directory, as `(id, path)`.
+pub fn bucket_files(bucket: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(files) = std::fs::read_dir(bucket) else {
+        return Vec::new();
+    };
+    files
+        .flatten()
+        .filter_map(|f| {
+            let path = f.path();
+            let id = session_id_from_file_name(path.file_name()?.to_str()?)?.to_string();
+            Some((id, path))
+        })
+        .collect()
 }
 
 /// The transcript of session `id`, if omp has one on disk.

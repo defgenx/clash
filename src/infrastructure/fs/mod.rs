@@ -1,5 +1,6 @@
 pub mod atomic;
 pub mod backend;
+pub mod dir_cache;
 pub mod lock;
 pub mod presets;
 pub mod repo_config;

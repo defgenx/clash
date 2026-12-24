@@ -46,14 +46,14 @@ pub fn gather_sync_input<'a>(
     let hook_statuses = crate::infrastructure::hooks::read_all_statuses();
     let saved_names = crate::infrastructure::hooks::read_all_session_names();
 
-    // Pre-fetch JSONL mtimes for all disk sessions so hook freshness checks
-    // can be done without IO inside the pure builder.
+    // Pre-fetch the transcript mtimes the pure builder compares hook statuses
+    // with; a session without one is never compared.
     let jsonl_mtimes = disk_sessions
         .iter()
+        .filter(|s| hook_statuses.contains_key(&s.id))
         .filter_map(|s| {
-            backend
-                .session_jsonl_mtime(&s.project, &s.id)
-                .map(|mtime| ((s.project.clone(), s.id.clone()), mtime))
+            let mtime = backend.transcript_mtime(s)?;
+            Some(((s.project.clone(), s.id.clone()), mtime))
         })
         .collect();
 

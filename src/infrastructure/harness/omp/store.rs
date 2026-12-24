@@ -102,8 +102,13 @@ impl SessionStore for Store {
         self.file(id).is_some()
     }
 
-    fn transcript(&self, _project: &str, id: &str) -> Option<PathBuf> {
-        self.file(id)
+    /// Looked up in its own bucket first: the refresh asks for every row.
+    fn transcript(&self, project: &str, id: &str) -> Option<PathBuf> {
+        omp::bucket_files(&omp::sessions_root(&self.home).join(project))
+            .into_iter()
+            .find(|(sid, _)| sid == id)
+            .map(|(_, path)| path)
+            .or_else(|| self.file(id))
     }
 
     fn subagent_file(&self, _project: &str, id: &str, agent_id: &str) -> Option<PathBuf> {
@@ -184,20 +189,10 @@ fn scan_bucket(bucket_path: &Path) -> Vec<Session> {
     let Some(bucket) = bucket_path.file_name().and_then(|n| n.to_str()) else {
         return Vec::new();
     };
-    let Ok(entries) = std::fs::read_dir(bucket_path) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for e in entries.flatten() {
-        let path = e.path();
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if let Some(id) = omp::session_id_from_file_name(name) {
-            out.push(build_session(&path, id, bucket));
-        }
-    }
-    out
+    omp::bucket_files(bucket_path)
+        .iter()
+        .map(|(id, path)| build_session(path, id, bucket))
+        .collect()
 }
 
 /// The messages of an OMP transcript.

@@ -354,14 +354,12 @@ impl FsBackend {
         }
     }
 
-    /// Get the mtime of a session's transcript (for freshness comparison).
-    pub fn session_jsonl_mtime(
-        &self,
-        project: &str,
-        session_id: &str,
-    ) -> Option<std::time::SystemTime> {
-        let file = self.transcript_file(project, session_id)?;
-        file.metadata().ok().and_then(|m| m.modified().ok())
+    /// When a listed session's transcript was last written. Asks its own
+    /// agent's store only: `owner` would search every store for each row.
+    pub fn transcript_mtime(&self, session: &Session) -> Option<std::time::SystemTime> {
+        let store = self.stores.iter().find(|s| s.kind() == session.agent)?;
+        let file = store.transcript(&session.project, &session.id)?;
+        file.metadata().ok()?.modified().ok()
     }
 
     /// Detect the current git branch from a project path by reading .git/HEAD.

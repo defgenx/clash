@@ -23,9 +23,13 @@ pub mod registry;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::time::SystemTime;
 
 use crate::domain::entities::SessionStatus;
 use crate::infrastructure::config::Config;
+use crate::infrastructure::fs::atomic::write_atomic;
+use crate::infrastructure::fs::dir_cache::DirCache;
 
 /// Subdirectories under the clash data dir.
 const STATUS_DIR: &str = "status";
@@ -259,7 +263,7 @@ pub fn install_hooks(claude_dir: &Path) -> std::io::Result<()> {
     let desired = serde_json::to_string_pretty(&build_hook_settings(&script_path))?;
     let current = std::fs::read_to_string(&settings_path).unwrap_or_default();
     if current != desired {
-        crate::infrastructure::fs::atomic::write_atomic(&settings_path, desired.as_bytes())?;
+        write_atomic(&settings_path, desired.as_bytes())?;
     }
 
     // 4. Withdraw the registration older versions merged into
@@ -281,7 +285,7 @@ pub fn install_omp_extension() -> std::io::Result<()> {
     }
     let desired = OMP_EXTENSION_TEMPLATE.replace("{DATA_DIR}", &data_dir.to_string_lossy());
     if std::fs::read_to_string(&ext_path).unwrap_or_default() != desired {
-        crate::infrastructure::fs::atomic::write_atomic(&ext_path, desired.as_bytes())?;
+        write_atomic(&ext_path, desired.as_bytes())?;
     }
     Ok(())
 }
@@ -341,7 +345,7 @@ pub fn install_hermes_plugin(hermes_home: &Path) -> std::io::Result<bool> {
     ] {
         let path = dir.join(name);
         if std::fs::read_to_string(&path).unwrap_or_default() != body {
-            crate::infrastructure::fs::atomic::write_atomic(&path, body.as_bytes())?;
+            write_atomic(&path, body.as_bytes())?;
         }
     }
     Ok(true)
@@ -369,9 +373,8 @@ pub fn status_dir() -> PathBuf {
 pub fn save_session_name(session_id: &str, name: &str, cwd: Option<&str>) {
     let data_dir = clash_data_dir();
 
-    let dir = data_dir.join(NAMES_DIR);
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(dir.join(session_id), name);
+    // Replaced, never written in place: `read_all_session_names` relies on it.
+    let _ = write_atomic(&data_dir.join(NAMES_DIR).join(session_id), name.as_bytes());
 
     if let Some(cwd) = cwd {
         let pdir = data_dir.join(PROJECT_NAMES_DIR);
@@ -386,31 +389,17 @@ fn encode_cwd(cwd: &str) -> String {
     cwd.replace('/', "-")
 }
 
-/// Read all saved session names from disk.
+/// Every saved session name, by session id. Only changed files are read.
 pub fn read_all_session_names() -> HashMap<String, String> {
-    let dir = clash_data_dir().join(NAMES_DIR);
-    let mut names = HashMap::new();
-    let entries = match std::fs::read_dir(&dir) {
-        Ok(e) => e,
-        Err(_) => return names,
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        if let Some(session_id) = path.file_name().and_then(|n| n.to_str()) {
-            if session_id.starts_with('.') {
-                continue;
-            }
-            if let Ok(name) = std::fs::read_to_string(&path) {
-                if !name.is_empty() {
-                    names.insert(session_id.to_string(), name);
-                }
-            }
-        }
-    }
+    static NAMES: LazyLock<Mutex<DirCache<String>>> = LazyLock::new(Mutex::default);
+    let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    names.refresh(&clash_data_dir().join(NAMES_DIR), |name, _| {
+        Some(name.to_string()).filter(|n| !n.is_empty())
+    });
     names
+        .values()
+        .map(|(id, name)| (id.to_string(), name.clone()))
+        .collect()
 }
 
 /// Write a specific status for a session (e.g. "idle").
@@ -419,47 +408,33 @@ pub fn write_session_status(session_id: &str, status: &str) {
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join(session_id);
     let json = format!(r#"{{"status":"{}","session_id":"{}"}}"#, status, session_id);
-    let _ = crate::infrastructure::fs::atomic::write_atomic(&path, json.as_bytes());
+    let _ = write_atomic(&path, json.as_bytes());
 }
 
-/// Read all session statuses from the status directory.
-/// Returns (status, mtime) so callers can compare freshness against JSONL files.
-pub fn read_all_statuses() -> HashMap<String, (SessionStatus, Option<std::time::SystemTime>)> {
-    let dir = clash_data_dir().join(STATUS_DIR);
-    let mut statuses = HashMap::new();
+/// A session's status and when it was written, to compare with its transcript.
+type StampedStatus = (SessionStatus, Option<SystemTime>);
 
-    let entries = match std::fs::read_dir(&dir) {
-        Ok(e) => e,
-        Err(_) => return statuses,
-    };
+/// Every session's status, by session id. Only changed files are read.
+pub fn read_all_statuses() -> HashMap<String, StampedStatus> {
+    static STATUSES: LazyLock<Mutex<DirCache<(String, StampedStatus)>>> =
+        LazyLock::new(Mutex::default);
+    let mut statuses = STATUSES.lock().unwrap_or_else(|e| e.into_inner());
+    statuses.refresh(&status_dir(), |content, written_at| {
+        let (id, status) = parse_status(content)?;
+        Some((id, (status, Some(written_at))))
+    });
+    statuses.values().map(|(_, entry)| entry.clone()).collect()
+}
 
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-            if name.starts_with('.') {
-                continue;
-            }
-        }
-
-        let mtime = path.metadata().ok().and_then(|m| m.modified().ok());
-
-        if let Ok(content) = std::fs::read_to_string(&path) {
-            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
-                let status_str = val.get("status").and_then(|s| s.as_str()).unwrap_or("");
-                let session_id = val.get("session_id").and_then(|s| s.as_str()).unwrap_or("");
-                if !session_id.is_empty() {
-                    if let Ok(status) = status_str.parse::<SessionStatus>() {
-                        statuses.insert(session_id.to_string(), (status, mtime));
-                    }
-                }
-            }
-        }
-    }
-
-    statuses
+/// The session id and status of one status file (pure).
+fn parse_status(content: &str) -> Option<(String, SessionStatus)> {
+    let val: serde_json::Value = serde_json::from_str(content).ok()?;
+    let id = val
+        .get("session_id")?
+        .as_str()
+        .filter(|id| !id.is_empty())?;
+    let status = val.get("status")?.as_str()?.parse().ok()?;
+    Some((id.to_string(), status))
 }
 
 /// Marker file name for sessions stashed during quit.
@@ -472,7 +447,7 @@ const QUIT_STASHED_FILE: &str = "quit_stashed.json";
 pub fn write_quit_stashed(session_ids: &[String]) {
     let path = clash_data_dir().join(QUIT_STASHED_FILE);
     if let Ok(json) = serde_json::to_string(session_ids) {
-        let _ = crate::infrastructure::fs::atomic::write_atomic(&path, json.as_bytes());
+        let _ = write_atomic(&path, json.as_bytes());
     }
 }
 
@@ -600,7 +575,7 @@ fn remove_legacy_hook_settings(claude_dir: &Path) {
         return;
     }
     if let Ok(output) = serde_json::to_string_pretty(&settings) {
-        let _ = crate::infrastructure::fs::atomic::write_atomic(&path, output.as_bytes());
+        let _ = write_atomic(&path, output.as_bytes());
     }
 }
 

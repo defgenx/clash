@@ -124,6 +124,15 @@ cheap: a busy project holds a hundred transcripts, and agents write tool
 results constantly, so answering any non-transcript write with a rescan of
 every project costs a full scan per tool call.
 
+The status and name files (`~/.clash/status`, `~/.clash/names`) pile up, one
+per session ever run, so they go through `DirCache` (`infrastructure/fs/dir_cache.rs`):
+an unchanged directory is not listed, and in a changed one only the files whose
+mtime or size moved are read. This holds because every writer replaces the file
+by rename, which moves the directory's mtime: never write one in place. A file
+written in the last 2 s is read again, since a second write that soon can leave
+the mtime as it was. A transcript's mtime is asked only for a session with a
+hook status, and only of its own agent's store (`FsBackend::transcript_mtime`).
+
 The GUI's `list_sessions` runs the disk half on the blocking pool, because the
 in-process daemon shares the async runtime; the frontend never overlaps two
 polls and skips the sidebar rebuild when `sidebarKey()` is unchanged.
