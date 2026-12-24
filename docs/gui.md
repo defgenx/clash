@@ -1530,7 +1530,14 @@ inside the text cannot end the paste.
     Either way the card sits in the thread in place of a pending bubble —
     the command, *On the terminal now*, the text — with **Close**, which
     presses Esc in the session (`conversation_key`), while the panel is up;
-    afterwards it says *What the terminal showed*. Cards live in the page's
+    afterwards it says *What the terminal showed*. The way out never
+    depends on where the thread is scrolled: a bar over the field names the
+    open panel and has the same **Close**, Esc in the field closes it, and
+    sending a message closes it first (`leave_panel` in `conversation.rs`,
+    for the phone as well: text sent under a panel would go to the panel). A
+    panel's moving art keeps the screen busy, so a session holding one is not
+    shown as working on that account, and rows of braille art stay out of the
+    card. Cards live in the page's
     memory for the session (the last 12, `ctl.mem.panels`): they survive a
     tab switch and a repaint, not a restart of clash. All of it is pure in
     `gui/dist/composer.js`; skills and custom commands are prompts and keep

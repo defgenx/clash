@@ -203,7 +203,7 @@
   /// available now), empty (the field holds nothing). One of `none` (the
   /// field's own behaviour: a character, a new line, the caret moving),
   /// `send`, `send-alt`, `stop` (Esc in an empty field while Stop is
-  /// available), `mode`, `palette-next|prev|accept|close`, `history-prev|next`.
+  /// available), `panel-close` (Esc while the terminal holds a panel), `mode`, `palette-next|prev|accept|close`, `history-prev|next`.
   function keyAction(ev, c) {
     if (ev.isComposing || ev.keyCode === 229) return "none";
     if (chordMatches(c.modeChord, ev)) return "mode";
@@ -216,6 +216,7 @@
       if (c.paletteHasItems && plain && (k === "Tab" || k === "Enter")) return "palette-accept";
       if (k === "Tab" && !ev.shiftKey) return "none";
     }
+    if (k === "Escape" && plain && c.panelOpen) return "panel-close";
     if (k === "Escape" && plain && escStops(c)) return "stop";
     if (k === "Enter") {
       if (ev.shiftKey) return "none";
@@ -512,7 +513,8 @@
     const hints = ["↵ send", "⇧↵ new line", "/ commands", "@ files", "↑ earlier prompts"];
     if (mode && mode.alt && caps.interject) hints.splice(2, 0, mode.alt.kind === "queue" ? "⌥↵ queue" : "⌥↵ interject");
     if (c && c.modeChord) hints.push(`${modeKeys(caps.mode)} mode`);
-    if (escStops(c)) hints.push("Esc stop");
+    if (c && c.panelOpen && !c.paletteOpen) hints.push("Esc close the panel");
+    else if (escStops(c)) hints.push("Esc stop");
     return hints.join(" · ");
   }
 
@@ -525,7 +527,9 @@
   /// `question` (a prompt is on screen: type, but not send), `ready`.
   /// `asking`: a question is on the session's screen, read just now. The
   /// status alone misses one: no hook says an agent's own question is up.
-  function sendMode({ session, shell = false, caps, asking = false } = {}) {
+  /// `panel`: the terminal holds a panel in place of its input box, whose
+  /// moving screen reads as work; a send closes it first (`leave_panel`).
+  function sendMode({ session, shell = false, caps, asking = false, panel = false } = {}) {
     if (shell) return { state: "shell", canSend: false, canType: false, primary: null, alt: null, note: "This is a shell terminal: type in its terminal." };
     if (!session) return { state: "gone", canSend: false, canType: false, primary: null, alt: null, note: "This session is gone: it is no longer listed. Start or open a session to talk to it." };
     if (caps && caps.blocked === "foreign") {
@@ -545,6 +549,7 @@
     if (session.status === "Prompting" || asking) {
       return { state: "question", canSend: false, canType: true, primary: { label: "Send", when: "auto", kind: "send" }, alt: null, note: "A question is waiting on screen. Answer it first." };
     }
+    if (panel) return { state: "panel", canSend: true, canType: true, primary: { label: "Close the panel and send", when: "now", kind: "send" }, alt: null, note: "" };
     if (isWorkingStatus(session)) {
       // Nothing takes input while it is still starting, whatever the agent.
       const interjects = !!(caps && caps.interject) && session.status !== "Starting";
@@ -599,6 +604,8 @@
   const PANELS_KEPT = 12;
   /// Nothing but frame characters and a prompt mark.
   const PANEL_EDGE = /^[\s─━▔▁═│┃╭╮╰╯┌┐└┘❯›>]*$/;
+  /// A row of nothing but braille art: Claude Code animates one over a panel.
+  const PANEL_ART = /^[\s●]*[\u2801-\u28ff][\s●\u2800-\u28ff]*$/;
   const isRule = (l) => l.length >= 20 && (l.match(/[─━▔▁═]/g) || []).length >= l.length * 0.6;
 
   /// What a command put on the screen: the lines of `after` that `before`
@@ -666,7 +673,7 @@
   /// itself when nothing changed.
   function panelsFollow(panels, lines, { after = "", command = "", now = Date.now() } = {}) {
     const list = panels || [];
-    const text = (lines || []).slice(0, PANEL_LINES);
+    const text = (lines || []).filter((l) => !PANEL_ART.test(l)).slice(0, PANEL_LINES);
     const live = list.find((p) => p.live && p.screen);
     if (!text.length) return live ? list.map((p) => (p === live ? { ...p, live: false } : p)) : list;
     const same = (p) => p.lines.join("\n") === text.join("\n");
@@ -681,7 +688,9 @@
   /// A panel as its card shows it.
   function panelView(p) {
     const lines = (p && p.lines) || [];
-    const text = lines.join("\n");
+    // Without the terminal's own left margin.
+    const margin = Math.min(...lines.filter((l) => l.trim()).map((l) => l.search(/\S/)));
+    const text = lines.map((l) => l.slice(margin)).join("\n");
     return {
       text,
       note: lines.length ? (p.live ? "On the terminal now" : "What the terminal showed") : p.live ? "Reading the terminal…" : "The terminal showed nothing new",
@@ -689,6 +698,11 @@
       // A panel in place of the input box leaves on Esc; another says so.
       closable: !!p.live && (!!p.screen || /\besc\b[^\n]*\b(close|cancel|exit|dismiss|go back)\b/i.test(text)),
     };
+  }
+
+  /// The panel that is up on the terminal and leaves on Esc, if any.
+  function openPanel(panels) {
+    return (panels || []).find((p) => panelView(p).closable) || null;
   }
 
   /// The thread's order: each turn (by key), then the panels that came after
@@ -859,7 +873,8 @@
     if (!session) return { ...base, tone: "gone", text: "Session ended" };
     if (!session.is_running) return { ...base, tone: session.status === "Errored" ? "error" : "asleep", text: session.status === "Errored" ? "Stopped with an error" : "Asleep: sending resumes it" };
     if (session.status === "Prompting" || (mode && mode.state === "question")) return { ...base, tone: "question" };
-    if (isWorkingStatus(session) || (midTurn(last, now) && turnLive(session, last, now))) return { ...base, tone: "working" };
+    const works = isWorkingStatus(session) && !(mode && mode.state === "panel");
+    if (works || (midTurn(last, now) && turnLive(session, last, now))) return { ...base, tone: "working" };
     return { ...base, tone: "waiting" };
   }
 
@@ -1059,6 +1074,8 @@
     panelAdd,
     panelsSettle,
     panelView,
+    openPanel,
+    PANEL_NAMELESS,
     panelsFollow,
     silentAdd,
     withoutSilent,

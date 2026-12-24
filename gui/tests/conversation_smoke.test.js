@@ -87,7 +87,7 @@ const FUNCTIONS = [
   "convQuestionPaint",
   "mountQuestion",
   "convOutlinePin",
-  "convModeChord", "convScreenLines", "convPanelOpen", "convPanelWatch", "convPanelExpect", "convPanelsSync", "convTitleSync", "convChipSend", "convPanelEl",
+  "convModeChord", "convScreenLines", "convPanelOpen", "convPanelWatch", "convPanelExpect", "convPanelsSync", "convTitleSync", "convChipSend", "convPanelEl", "convPanelClose", "convPanelCloseBtn", "convPanelBarPaint",
   "convAnswer",
   "convChoice",
   "convTypedChoice",
@@ -1631,6 +1631,46 @@ test("a panel the terminal draws in place of its input box is a card, whoever op
   assert.ok(texts(panels()[1]).join("\n").includes("On the terminal") && texts(panels()[1]).join("\n").includes("49 servers"));
   const close = descendants(panels()[1]).find((e) => e.tagName === "BUTTON" && e.textContent === "Close");
   assert.ok(close, "a panel in place of the input box offers Close");
+});
+
+test("an open panel can always be left: a bar over the field, Esc, or sending", async () => {
+  let panel = ["  Settings  Usage", "  8% used"];
+  const caps = { ...REPORTED.claude, screenPanels: true };
+  const h = await open({
+    // The panel's moving art keeps the session reading as at work.
+    session: { status: "Running" },
+    caps,
+    replies: {
+      conversation_screen: () => ({ prompt: null, hash: "x", mode: null, lines: [], panel }),
+      conversation_key: () => ((panel = []), null),
+      conversation_send: () => ({ outcome: "sent", queued: 0 }),
+    },
+  });
+  const tick = async () => {
+    h.clock.now += h.sb.PANEL_POLL_MS;
+    h.timers.filter((t) => !t.cleared).forEach((t) => t.fn());
+    for (let i = 0; i < 4; i++) await settle();
+  };
+  const bar = () => descendants(h.root).find((e) => String(e.className || "").startsWith("conv-panel-bar"));
+  const keys = () => h.calls.filter(([cmd]) => cmd === "conversation_key").map(([, args]) => args.key);
+  await tick();
+  assert.ok(!bar().classList.contains("hidden"));
+  const button = descendants(bar()).find((e) => e.tagName === "BUTTON");
+  panel = ["  Settings  Usage", "  9% used"];
+  await tick();
+  assert.equal(descendants(bar()).find((e) => e.tagName === "BUTTON"), button, "a moving panel keeps the button under the finger");
+  button.onclick();
+  for (let i = 0; i < 6; i++) await settle();
+  assert.deepEqual(keys(), ["esc"]);
+  assert.ok(bar().classList.contains("hidden"));
+  // Again, left by Esc in the field, a draft in it or not.
+  panel = ["  MCP servers"];
+  await tick();
+  h.ta.value = "a draft";
+  keydown(h.ta, "Escape");
+  for (let i = 0; i < 6; i++) await settle();
+  assert.deepEqual(keys(), ["esc", "esc"]);
+  assert.equal(h.ta.value, "a draft");
 });
 
 test("a renamed session shows its new name in the open conversation", async () => {

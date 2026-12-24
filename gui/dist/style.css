@@ -2483,6 +2483,9 @@ button.conv-outline-row:focus-visible { outline: none; box-shadow: inset 0 0 0 2
 .conv-panel-note { flex: 1; font-size: 11.5px; color: var(--fg-dim); }
 .conv-panel-text { margin: 0; padding: 0; font-family: var(--mono, "SF Mono", Menlo, monospace); font-size: 12px; line-height: 1.45; white-space: pre; overflow-x: auto; color: var(--fg); user-select: text; -webkit-user-select: text; }
 .conv-panel-text:empty { display: none; }
+.conv-panel-bar { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 16px; border: 1px solid color-mix(in srgb, var(--blue) 45%, var(--border)); border-radius: 14px; background: var(--bg-raised); }
+.conv-panel-bar.hidden { display: none; }
+.conv-panel-bar .conv-panel-cmd { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conv-turn-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .conv-turn-n { font-size: 12px; font-weight: 650; color: var(--fg-dim); font-variant-numeric: tabular-nums; }
 .conv-turn-when { font-size: 11.5px; color: var(--fg-dim); white-space: nowrap; }
@@ -2777,6 +2780,7 @@ button.conv-pal-row.save .conv-pal-name { color: var(--accent); }
   .conv-lead > .conv-glyph { left: -28px; width: 22px; height: 22px; font-size: 11px; }
   .conv-prompt { max-width: 88%; padding: 8px 12px; }
   .conv-say { line-height: 1.6; }
+  .conv-panel-text { white-space: pre-wrap; overflow-wrap: anywhere; }
   .conv-say.final { padding-left: 10px; }
   .conv-dock { padding: 0 8px 8px; }
   .conv-compose { border-radius: 16px; }

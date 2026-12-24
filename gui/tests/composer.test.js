@@ -832,3 +832,17 @@ test("the thread only scrolls up and down, and a turn's foot shrinks with a narr
   assert.match(css, /\.conv-main \{[^}]*overflow: hidden auto;/);
   assert.match(css, /\.conv-turn-foot \{[^}]*minmax\(min\(280px, 100%\), 1fr\)/);
 });
+
+test("a panel on the terminal is no work: a send goes in now, and its art stays out of the card", () => {
+  const session = { is_running: true, status: "Running", agent: "claude" };
+  const mode = c.sendMode({ session, caps: caps("claude"), panel: true });
+  assert.deepEqual([mode.state, mode.canSend, mode.primary.when], ["panel", true, "now"]);
+  assert.equal(c.sendMode({ session, caps: caps("claude"), panel: true, asking: true }).state, "question", "a question comes first");
+  assert.equal(c.stripView({ session, mode }).tone, "waiting");
+  const [p] = c.panelsFollow([], ["  Usage", "  ⠉⠒⠢⡤⠤⢄⣀", "   ⡰⢏●⡦⠣ ⣂⠶●⡴⣠", "  ⠙ 8% used"], {});
+  assert.deepEqual(p.lines, ["  Usage", "  ⠙ 8% used"]);
+  assert.equal(c.panelView(p).text, "Usage\n⠙ 8% used", "no left margin");
+  assert.equal(c.panelView({ lines: [], live: true }).text, "");
+  assert.equal(c.openPanel([p]), p);
+  assert.equal(c.openPanel([{ ...p, live: false }]), null);
+});

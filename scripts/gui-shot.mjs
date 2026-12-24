@@ -108,6 +108,14 @@ const SCENES = {
   terminal: () => openSession(state.sessions.find((s) => s.is_running && s.source !== "Wild").id),
   // A session read as its conversation, with a picture in a prompt and one a tool read.
   conversation: () => setSessionFace(state.sessions.find((s) => s.is_running && s.source !== "Wild").id, "conv"),
+  // The conversation while the terminal holds a panel (`/usage`): the bar that leaves it.
+  "conversation-panel": async () => {
+    const id = state.sessions.find((s) => s.is_running && s.source !== "Wild").id;
+    window.HarnessFixtures.panels = { [id]: ["  Settings  Status   Config   Usage   Stats", "", "  Current session", "  ████        8% used"] };
+    setSessionFace(id, "conv");
+    await new Promise((r) => setTimeout(r, 2600));
+    if (!document.querySelector(".conv-panel-bar:not(.hidden) button")) throw new Error("no way out of the open panel");
+  },
   // The conversation's model menu, and its effort menu.
   "model-menu": async () => {
     setSessionFace(state.sessions.find((s) => s.is_running && s.source !== "Wild").id, "conv");

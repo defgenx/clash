@@ -1014,7 +1014,9 @@
       ctl.mode = sendMode({ session: ctl.src.session(), shell: ctl.src.shell, caps: convCaps(ctl) });
       ctl.questionEl = keeperEl("div", "conv-question hidden");
       ctl.questionEl.tabIndex = -1;
-      inner.appendChild(ctl.questionEl);
+      ctl.panelBar = keeperEl("div", "conv-panel-bar hidden");
+      ctl.panelBar.dataset.panel = "";
+      inner.append(ctl.questionEl, ctl.panelBar);
 
       const box = keeperEl("div", "conv-compose");
       ctl.compose = box;
@@ -1242,7 +1244,8 @@
         }
       }
       const caps = convCaps(ctl);
-      const mode = sendMode({ session: ctl.src.session(), shell: ctl.src.shell, caps, asking: !!ctl.question });
+      const panelUp = (ctl.mem.panels || []).some((p) => p.live && p.screen);
+      const mode = sendMode({ session: ctl.src.session(), shell: ctl.src.shell, caps, asking: !!ctl.question, panel: panelUp });
       const was = ctl.mode ? ctl.mode.state : "";
       ctl.mode = mode;
       const hasText = !!ctl.ta.value.trim() || ctl.mem.attachments.length > 0;
@@ -1291,7 +1294,8 @@
         ctl.altBtn.disabled = !mode.canSend || !hasText || !!ctl.sending;
         ctl.altBtn.title = altTitle(ctl.mode, caps);
       }
-      ctl.keysEl.textContent = keyHints(caps, mode, { canStop: ctl.canStop, empty: !hasText, paletteOpen: !!ctl.pal, modeChord: convModeChord(ctl) });
+      ctl.keysEl.textContent = keyHints(caps, mode, { canStop: ctl.canStop, empty: !hasText, paletteOpen: !!ctl.pal, panelOpen: !!openPanel(ctl.mem.panels), modeChord: convModeChord(ctl) });
+      convPanelBarPaint(ctl);
       const note = mode.note;
       ctl.noteEl.textContent = note;
       ctl.noteEl.classList.toggle("hidden", !note);
@@ -1313,6 +1317,7 @@
         onLastLine: !sel && !ta.value.slice(caret).includes("\n"),
         browsing: ctl.mem.history.index >= 0,
         canStop: !!ctl.canStop,
+        panelOpen: !!openPanel(ctl.mem.panels),
         empty: !ta.value.trim() && !ctl.mem.attachments.length,
       });
       if (act === "none") return;
@@ -1329,6 +1334,7 @@
       e.preventDefault();
       if (act === "mode") return busyButton(ctl.stripEls.mode, () => convCycleMode(ctl));
       if (act === "send" || act === "send-alt") return convSendClick(ctl, act === "send-alt");
+      if (act === "panel-close") return convPanelClose(ctl);
       if (act === "stop") return convStopClick(ctl, ctl.sendBtn);
       if (act === "palette-close") {
         if (pal.token) ctl.palHidden = `${pal.kind}:${pal.token.from}`;
@@ -1480,6 +1486,7 @@
       if (lines.length) ctl.lastCommand = null;
       ctl.mem.panels = next;
       if (ctl.data) convPaint(ctl);
+      convComposerSync(ctl);
     }
 
     /// A card for the command just sent, after the last turn, and a watch on
@@ -1499,7 +1506,9 @@
       const panel = () => (ctl.mem.panels || []).find((p) => p.id === id);
       const set = (patch) => {
         ctl.mem.panels = (ctl.mem.panels || []).map((p) => (p.id === id ? { ...p, ...patch } : p));
-        if (ctl.data && !ctl.stopped) convPaint(ctl);
+        if (ctl.stopped) return;
+        if (ctl.data) convPaint(ctl);
+        convComposerSync(ctl);
       };
       for (;;) {
         const p = panel();
@@ -1517,6 +1526,43 @@
       if (panel() && panel().live) set({ live: false });
     }
 
+    /// Leave the open panel, as Esc does on the terminal: its card keeps the text.
+    async function convPanelClose(ctl) {
+      const open = openPanel(ctl.mem.panels);
+      if (!open) return;
+      try {
+        await invoke("conversation_key", { sessionId: ctl.src.sessionId, key: "esc" });
+      } catch (e) {
+        flashToast(refusal(e).text || String(e));
+        return;
+      }
+      ctl.mem.panels = ctl.mem.panels.map((p) => (p.id === open.id ? { ...p, live: false } : p));
+      if (ctl.data) convPaint(ctl);
+      convComposerSync(ctl);
+      refreshSessions();
+    }
+
+    function convPanelCloseBtn(ctl) {
+      const close = keeperEl("button", "act-btn small", "Close");
+      close.type = "button";
+      close.title = "Press Esc in the session: the panel closes there, and its text stays here";
+      close.onclick = () => busyButton(close, () => convPanelClose(ctl));
+      return close;
+    }
+
+    /// The bar over the field while a panel is up: the way back to the
+    /// session, wherever the thread is scrolled. Rebuilt only when the panel
+    /// changes, so a moving one never takes the button from under a tap.
+    function convPanelBarPaint(ctl) {
+      const open = openPanel(ctl.mem.panels);
+      const id = open ? open.id : "";
+      if (ctl.panelBar.dataset.panel === id) return;
+      ctl.panelBar.dataset.panel = id;
+      ctl.panelBar.classList.toggle("hidden", !open);
+      if (!open) return ctl.panelBar.replaceChildren();
+      ctl.panelBar.replaceChildren(keeperEl("span", "conv-panel-cmd", open.text === PANEL_NAMELESS ? "A panel" : open.text), keeperEl("span", "conv-panel-note", "is open on the terminal"), convPanelCloseBtn(ctl));
+    }
+
     /// A panel's card: the command, where its text comes from, the text, and
     /// Close while the terminal holds a panel that says Esc leaves it.
     function convPanelEl(ctl, p) {
@@ -1526,20 +1572,7 @@
       const head = keeperEl("div", "conv-panel-head");
       head.append(keeperEl("span", "conv-panel-cmd", p.text), keeperEl("span", "conv-panel-note", v.note));
       if (v.closable) {
-        const close = keeperEl("button", "act-btn small", "Close");
-        close.type = "button";
-        close.title = "Press Esc in the session: the panel closes there, and its text stays here";
-        close.onclick = () =>
-          busyButton(close, async () => {
-            try {
-              await invoke("conversation_key", { sessionId: ctl.src.sessionId, key: "esc" });
-            } catch (e) {
-              flashToast(refusal(e).text || String(e));
-              return;
-            }
-            ctl.mem.panels = (ctl.mem.panels || []).map((x) => (x.id === p.id ? { ...x, live: false } : x));
-            convPaint(ctl);
-          });
+        const close = convPanelCloseBtn(ctl);
         head.appendChild(close);
       }
       el.appendChild(head);

@@ -82,6 +82,41 @@ async fn panel_on(session: &Session, lines: &[String]) -> Result<Vec<String>, St
     ))
 }
 
+/// How often Esc is pressed to leave a panel: a nested one takes several.
+const PANEL_PRESSES: usize = 3;
+/// How long each press gets to take the panel off the screen.
+const PANEL_SETTLE: std::time::Duration = std::time::Duration::from_millis(700);
+
+/// Close the panel the terminal holds in place of its input box, if any
+/// (`/usage`, `/config`): text sent under it would go to the panel. `busy:`
+/// when it stays. A question on screen is never a panel, and is left alone.
+async fn leave_panel(
+    state: &GuiState,
+    control: &mut clash::infrastructure::daemon::client::DaemonClient,
+    session: &Session,
+) -> Result<(), String> {
+    if console(session.agent).panel_rules().is_empty() {
+        return Ok(());
+    }
+    let (lines, _, mut hash) = crate::watch_screen(session.id.clone(), None, 0).await?;
+    if panel_on(session, &lines).await?.is_empty() {
+        return Ok(());
+    }
+    for _ in 0..PANEL_PRESSES {
+        crate::write_input(state, control, &session.id, b"\x1b").await?;
+        let until = std::time::Instant::now() + PANEL_SETTLE;
+        while std::time::Instant::now() < until {
+            let (lines, _, next) =
+                crate::watch_screen(session.id.clone(), Some(hash.clone()), 1).await?;
+            if panel_on(session, &lines).await?.is_empty() {
+                return Ok(());
+            }
+            hash = next;
+        }
+    }
+    Err(Refusal::Busy.message())
+}
+
 /// Send `text` to a session: pasted now (`sent`), queued for when it is idle
 /// (`queued`), or queued after starting a stashed session (`started`).
 /// `when` is `auto` or `now`. A refusal's text leads with a machine prefix:
@@ -139,6 +174,9 @@ pub(crate) async fn send(
     let (session, earlier, queued) = listed(state, session_id)?;
     let plan = input::decide(&session, earlier, queued, when).map_err(|r| r.message())?;
     let mut plan = input::hurry(plan, &session, &text);
+    if plan != Plan::Start {
+        leave_panel(state, &mut control, &session).await?;
+    }
     if plan.writes() {
         let shown = live_prompt(session_id, session.agent).await?;
         plan = input::confirm_screen(plan, when, shown.is_some()).map_err(|r| r.message())?;
@@ -542,6 +580,17 @@ mod tests {
         assert!(first_messages(list(&["ok", &long]))
             .unwrap_err()
             .starts_with("too-long:"));
+    }
+
+    /// Text sent under a panel goes to the panel: it is left before anything
+    /// is written or queued.
+    #[test]
+    fn a_send_leaves_an_open_panel_first() {
+        let source = include_str!("conversation.rs");
+        let send = &source[source.find("pub(crate) async fn send(").unwrap()..];
+        let leave = send.find("leave_panel(").unwrap();
+        assert!(leave < send.find("crate::write_input(").unwrap());
+        assert!(leave < send.find("q.enqueue(").unwrap());
     }
 
     /// The phone and the composer type through one function: a second copy of
