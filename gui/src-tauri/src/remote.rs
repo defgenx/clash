@@ -716,6 +716,8 @@ struct NewSession {
     mode: Option<String>,
     /// The desktop workspace to file it in, by name.
     workspace: Option<String>,
+    /// Its first message, sent once it is ready.
+    first: Option<String>,
 }
 
 /// What the API serves and does — the GUI's caches and commands in the app,
@@ -1226,6 +1228,7 @@ fn gui_source(app: AppHandle) -> Source {
                     new.agent,
                     new.model,
                     new.mode,
+                    new.first.map(|text| vec![text]),
                 )
                 .await?;
                 started_here(&app, &id, new.workspace);
@@ -2513,6 +2516,8 @@ struct CreateBody {
     /// The desktop workspace the device had picked, by name.
     #[serde(default)]
     workspace: Option<String>,
+    #[serde(default)]
+    first: Option<String>,
 }
 
 /// The models a new session of this agent can start on.
@@ -2557,9 +2562,13 @@ async fn api_create(
         model: body.model,
         mode: body.mode,
         workspace: body.workspace,
+        first: body.first,
     };
+    let queued = new.first.is_some();
     match (src.create)(body.cwd, new).await {
-        Ok(id) => cors(axum::Json(serde_json::json!({ "id": id })).into_response()),
+        Ok(id) => {
+            cors(axum::Json(serde_json::json!({ "id": id, "queued": queued })).into_response())
+        }
         Err(e) => cors((StatusCode::BAD_REQUEST, e).into_response()),
     }
 }
@@ -4760,7 +4769,8 @@ pub(crate) mod tests {
                 Box::pin(async move { Ok(serde_json::json!([{ "value": agent }])) })
             }),
             create: Arc::new(|cwd, new| {
-                let name = [Some(new.name), new.model, new.mode].map(Option::unwrap_or_default);
+                let name =
+                    [Some(new.name), new.model, new.mode, new.first].map(Option::unwrap_or_default);
                 let name = name.join("");
                 Box::pin(async move {
                     if cwd == "/nope" {
@@ -5350,10 +5360,10 @@ pub(crate) mod tests {
             "POST",
             "/api/sessions",
             &token,
-            r#"{"cwd":"/tmp","name":"x","model":"@m","mode":"+plan"}"#,
+            r#"{"cwd":"/tmp","name":"x","model":"@m","mode":"+plan","first":"!go"}"#,
         )
         .await;
-        assert!(body.contains(r#""id":"new-x@m+plan""#), "{body}");
+        assert!(body.contains(r#""id":"new-x@m+plan!go""#), "{body}");
         let (code, body) = raw(&on, "GET", "/api/models/omp", &token, "").await;
         assert_eq!((code, body.contains("omp")), (200, true));
         assert_eq!(raw(&off, "GET", "/api/models/omp", &token, "").await.0, 403);

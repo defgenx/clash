@@ -212,6 +212,8 @@ async function createSession() {
   // A worktree session runs the same checkout a workflow launch does, so it
   // reports itself the same way — under its own key, the session name.
   const wtKey = worktree ? (name || (preset ? preset.name : "")).trim() : null;
+  // The preset's prompt first.
+  const first = [preset && preset.prompt, $("ns-first").value].filter(Boolean);
   try {
     let sid;
     if (worktree) {
@@ -225,6 +227,7 @@ async function createSession() {
         agent: selectedAgent(),
         model: nsModel,
         mode: selectedStartMode(),
+        first,
       });
     } else {
       sid = await invoke("create_new_session", {
@@ -235,21 +238,14 @@ async function createSession() {
         agent: selectedAgent(),
         model: nsModel,
         mode: selectedStartMode(),
+        first,
       });
     }
-    const first = $("ns-first").value.trim();
     hideNewSessionModal();
     $("ns-name").value = "";
     $("ns-worktree").checked = false;
     $("ns-first").value = "";
     await refreshSessions();
-    // Queued behind the session's start, the preset's prompt first: the prompt
-    // queue delivers each once the agent is ready, never into a dialog.
-    (async () => {
-      for (const text of [preset && preset.prompt, first].filter(Boolean)) {
-        await invoke("conversation_send", { sessionId: sid, text, when: "auto" });
-      }
-    })().catch((e) => flashToast(`The first message was not sent: ${e}`));
     // The pick is kept for the next new session, and is this one's face.
     const face = document.querySelector('input[name="ns-face"]:checked').value;
     sessionFaces = withFace(withFreshFace(sessionFaces, face), sid, face);

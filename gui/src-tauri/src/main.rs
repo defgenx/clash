@@ -1403,7 +1403,9 @@ fn set_notifications_enabled(state: State<'_, GuiState>, enabled: bool) {
 /// Create a brand-new agent session in `cwd` (same pipeline as the TUI's `n`:
 /// register → save name → status starting → daemon spawn). `agent` is
 /// `claude` | `omp`; absent means the configured default. `model`: one of
-/// `agent_models`, absent or empty for the agent's own default.
+/// `agent_models`, absent or empty for the agent's own default. `first`: the
+/// messages it is sent once it is ready, queued here, because the list its
+/// caller could send them through does not hold the session yet.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 async fn create_new_session(
@@ -1415,6 +1417,7 @@ async fn create_new_session(
     agent: Option<String>,
     model: Option<String>,
     mode: Option<String>,
+    first: Option<Vec<String>>,
 ) -> Result<String, String> {
     let agent = agent
         .as_deref()
@@ -1436,6 +1439,7 @@ async fn create_new_session(
         agents.with_model(agent, Default::default(), picked)?,
         mode,
     )?;
+    let first = conversation::first_messages(first)?;
     let name = name.trim();
     let session_id = uuid::Uuid::now_v7().to_string();
 
@@ -1484,7 +1488,7 @@ async fn create_new_session(
         )
         .await
         .map_err(|e| format!("Failed to spawn session: {}", e))?;
-
+    conversation::queue_first(&state, &session_id, &first)?;
     Ok(session_id)
 }
 
@@ -3268,6 +3272,7 @@ async fn create_worktree_session(
     agent: Option<String>,
     model: Option<String>,
     mode: Option<String>,
+    first: Option<Vec<String>>,
 ) -> Result<String, String> {
     let agent = agent
         .as_deref()
@@ -3286,6 +3291,7 @@ async fn create_worktree_session(
         agents.with_model(agent, Default::default(), picked)?,
         mode,
     )?;
+    let first = conversation::first_messages(first)?;
     let (wt_str, git_branch) = create_worktree(&app, &name, &project_path, &name).await?;
     launch_stage(&app, &name, "spawn", None);
 
@@ -3320,7 +3326,7 @@ async fn create_worktree_session(
         )
         .await
         .map_err(|e| format!("Failed to spawn session: {}", e))?;
-
+    conversation::queue_first(&state, &session_id, &first)?;
     Ok(session_id)
 }
 

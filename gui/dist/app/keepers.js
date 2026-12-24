@@ -1885,8 +1885,7 @@ async function startAssistedKeeper(want) {
   const cur = state.sessions.find((x) => x.id === state.activeTab);
   const cwd = state.settings.defaultCwd || (cur && (cur.cwd || cur.project_path)) || state.homeDir || "";
   try {
-    const sid = await invoke("create_new_session", { name: "New keeper", cwd, cols: 120, rows: 40, agent: baseAgent() });
-    await invoke("queue_prompt", { sessionId: sid, text: assistedKeeperPrompt(want) });
+    const sid = await invoke("create_new_session", { name: "New keeper", cwd, cols: 120, rows: 40, agent: baseAgent(), first: [assistedKeeperPrompt(want)] });
     await refreshSessions();
     await openSession(sid, undefined, { home });
     flashToast("Designing your keeper — its proposal will show under KEEPERS");

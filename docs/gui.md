@@ -368,7 +368,9 @@ elsewhere is described in [sessions.md](sessions.md).
   - pick what the tab opens as, the terminal or the conversation
     (*Terminal or conversation*, below);
   - optionally write its **first message**, sent once the session is ready
-    (through the prompt queue, like a follow-up).
+    (through the prompt queue, like a follow-up). It travels with the request
+    that starts the session, so it is queued before anything lists it, and a
+    question the agent opens on (*trust this folder?*) only makes it wait.
 - **Home**: a workspace with nothing open shows the [stream](#stream-and-list)
   in its pane — the running sessions, a headline, the four cards most worth
   answering, and a box that starts a session with what you type (the New

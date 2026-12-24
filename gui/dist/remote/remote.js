@@ -3006,11 +3006,11 @@
       if (!cwd || !m) return;
       submitOnce(start, "Starting…", err, async () => {
         const workspace = data && data.url === selected ? pickedWorkspace(data.workspaces, wsAt) : null;
-        const r = await call(m, "/api/sessions", { cwd, name: name.value.trim(), agent, model: model.value, mode, workspace }, 20000);
-        if (!r.ok) return r.status === 400 ? "That folder can't be used — is it a folder on that machine?" : actionError(r.status);
-        // Queued behind the session's start: the prompt queue delivers it once it is ready.
-        if (first.value.trim()) await call(m, sessionPath("say", r.body.id), { text: first.value.trim(), when: "auto" }, 15000);
+        const text = first.value.trim() || undefined;
+        const r = await call(m, "/api/sessions", { cwd, name: name.value.trim(), agent, model: model.value, mode, workspace, first: text }, 20000);
+        if (!r.ok) return r.status === 400 ? r.message || "That folder can't be used — is it a folder on that machine?" : actionError(r.status);
         await openStarted(r.body.id);
+        if (text && !r.body.queued) flash("That machine's clash is too old to take a first message: send it here");
         return "";
       });
     };

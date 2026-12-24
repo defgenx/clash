@@ -1678,3 +1678,17 @@ test("a status change refreshes the list at once, spaced from the last refresh",
   // Longer than MIN_SAMPLE_GAP_MS (main.rs), or a queued prompt never leaves.
   assert.ok(waits(10000) > 1000);
 });
+
+test("a new session's first message goes with the request that starts it, never after", () => {
+  // The list does not hold the session yet: one sent after could be refused.
+  const app = require("./app-src").appSource();
+  const phone = fs.readFileSync(path.join(__dirname, "../dist/remote/remote.js"), "utf8");
+  const body = (src, from, to) => src.slice(src.indexOf(from), src.indexOf(to, src.indexOf(from)));
+  const create = body(app, "async function createSession(", "\n}");
+  assert.equal(create.match(/^\s+first,$/gm).length, 2, "with and without a worktree");
+  const assisted = body(app, "async function startAssistedKeeper(", "\n}");
+  assert.match(assisted, /first: \[assistedKeeperPrompt/);
+  const form = body(phone, "function newSessionForm(", "async function openStarted");
+  assert.match(form, /first: text/);
+  for (const src of [create, assisted, form]) assert.doesNotMatch(src, /conversation_send|queue_prompt|"say"/);
+});

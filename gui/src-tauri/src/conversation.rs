@@ -78,6 +78,32 @@ pub(crate) async fn conversation_send(
     send(&state, &session_id, &text, when).await
 }
 
+/// The first messages of a session about to start, cleaned; blank ones are
+/// left out. Refused before anything is created.
+pub(crate) fn first_messages(first: Option<Vec<String>>) -> Result<Vec<String>, String> {
+    first
+        .unwrap_or_default()
+        .iter()
+        .map(|text| input::prepare(text))
+        .filter(|text| *text != Err(Refusal::Empty))
+        .collect::<Result<_, _>>()
+        .map_err(|r| r.message())
+}
+
+/// Queue a just started session's `first_messages`, in order: the queue holds
+/// each until the agent is at its prompt, past any question it opens on.
+pub(crate) fn queue_first(
+    state: &GuiState,
+    session_id: &str,
+    first: &[String],
+) -> Result<(), String> {
+    let mut q = state.prompt_queue.lock().unwrap();
+    for text in first {
+        q.enqueue(session_id, text).map_err(EnqueueError::reason)?;
+    }
+    Ok(())
+}
+
 /// What `conversation_send` does, for the phone's route as well.
 ///
 /// The control connection is held from the read of the queue to the write, so
@@ -483,6 +509,20 @@ pub(crate) async fn agent_models(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_messages_are_cleaned_in_order_and_refused_when_too_long() {
+        let list = |t: &[&str]| Some(t.iter().map(|x| x.to_string()).collect());
+        assert_eq!(first_messages(None).unwrap(), Vec::<String>::new());
+        assert_eq!(
+            first_messages(list(&[" preset ", "  ", "mine\u{1b}"])).unwrap(),
+            ["preset", "mine"]
+        );
+        let long = "x".repeat(input::MAX_TEXT_BYTES + 1);
+        assert!(first_messages(list(&["ok", &long]))
+            .unwrap_err()
+            .starts_with("too-long:"));
+    }
 
     /// The phone and the composer type through one function: a second copy of
     /// the control-connection write is how the two drift apart.
