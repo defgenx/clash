@@ -283,8 +283,12 @@ message, time), leaving out one Hermes is about to send again;
 `post_api_request` removes the note once the provider answers. clash decides
 whether it was a usage limit (`docs/sessions.md` → *Usage limits*).
 
-A new version of the plugin takes effect when Hermes's gateway next starts
-(`hermes gateway restart`): clash rewrites the file but restarts nothing.
+When an update of clash changes the plugin, clash has the running gateway load
+it (`hermes::reload_plugins`: `reload-plugins` on the gateway's control socket,
+what `hermes plugins enable` sends). Nothing restarts and open sessions go on.
+With no gateway running, the next one loads it as it starts; a refusal (a Hermes
+without that request) is logged with the command to run,
+`hermes gateway restart`.
 
 `on_human_input_request` covers Hermes's clarify/sudo/secret prompts, which
 block on the human exactly like an approval does. The status does not depend

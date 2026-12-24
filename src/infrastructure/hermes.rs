@@ -245,6 +245,42 @@ pub fn enable_plugin(bin: &str, home: &Path, timeout: std::time::Duration) -> Re
     }
 }
 
+/// Have the running gateway load its plugins again, as `hermes plugins enable`
+/// does: no restart, its sessions go on. `Ok(false)` when none runs: the next
+/// one loads them as it starts. Blocking, for `timeout` per step at most.
+pub fn reload_plugins(home: &Path, timeout: std::time::Duration) -> Result<bool, String> {
+    use std::io::{BufRead, Write};
+    let Ok(mut gateway) = std::os::unix::net::UnixStream::connect(control_socket(home)) else {
+        return Ok(false);
+    };
+    let ask = serde_json::json!({
+        "verb": "reload-plugins", "id": 1, "protocol": 1, "params": { "home": home },
+    });
+    let mut answer = String::new();
+    gateway
+        .set_read_timeout(Some(timeout))
+        .and_then(|()| gateway.set_write_timeout(Some(timeout)))
+        .and_then(|()| gateway.write_all(format!("{ask}\n").as_bytes()))
+        .and_then(|()| std::io::BufReader::new(gateway).read_line(&mut answer))
+        .map_err(|e| e.to_string())?;
+    let v: serde_json::Value = serde_json::from_str(&answer).map_err(|e| e.to_string())?;
+    if v["result"]["reloaded"] == true {
+        return Ok(true);
+    }
+    let why = v["error"].as_str().or(v["result"]["error"].as_str());
+    Err(why.unwrap_or("no reason given").to_string())
+}
+
+/// The gateway's control socket. A home too long for a socket path has it
+/// elsewhere, at the path `gateway.sock.path` holds.
+fn control_socket(home: &Path) -> PathBuf {
+    std::fs::read_to_string(home.join("gateway.sock.path"))
+        .ok()
+        .filter(|_| !home.join("gateway.sock").exists())
+        .map(|path| PathBuf::from(path.trim()))
+        .unwrap_or_else(|| home.join("gateway.sock"))
+}
+
 // ── IO ───────────────────────────────────────────────────────────────
 
 /// Pure: the SQLite URI clash opens `db` with. A read-only connection cannot
@@ -646,6 +682,49 @@ mod tests {
         let other = tempfile::TempDir::new().unwrap();
         assert!(enable_plugin(liar.to_str().unwrap(), other.path(), t).is_err());
         assert!(enable_plugin("/nonexistent/hermes", other.path(), t).is_err());
+    }
+
+    /// A gateway that answers `answer`, and the request it was sent.
+    #[cfg(unix)]
+    fn fake_gateway(socket: &Path, answer: &'static str) -> std::thread::JoinHandle<String> {
+        use std::io::{BufRead, Write};
+        let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+        std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            let mut asked = String::new();
+            let mut reader = std::io::BufReader::new(conn.try_clone().unwrap());
+            reader.read_line(&mut asked).unwrap();
+            conn.write_all(answer.as_bytes()).unwrap();
+            asked
+        })
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_running_gateway_is_asked_to_load_its_plugins_again() {
+        let t = std::time::Duration::from_secs(10);
+        let dir = tempfile::TempDir::new().unwrap();
+        let home = dir.path();
+        assert_eq!(reload_plugins(home, t), Ok(false), "no gateway");
+
+        let yes = "{\"ok\": true, \"result\": {\"reloaded\": true}}\n";
+        let gateway = fake_gateway(&home.join("gateway.sock"), yes);
+        assert_eq!(reload_plugins(home, t), Ok(true));
+        let asked: serde_json::Value = serde_json::from_str(&gateway.join().unwrap()).unwrap();
+        assert_eq!(asked["verb"], "reload-plugins");
+        assert_eq!(asked["params"]["home"], home.to_str().unwrap());
+        assert_eq!(reload_plugins(home, t), Ok(false), "its socket left behind");
+
+        // A long home: the socket is where the pointer says. An older Hermes
+        // does not know the request.
+        std::fs::remove_file(home.join("gateway.sock")).unwrap();
+        let elsewhere = home.join("control.sock");
+        std::fs::write(home.join("gateway.sock.path"), elsewhere.to_str().unwrap()).unwrap();
+        let no = "{\"ok\": false, \"error\": \"unknown verb: 'reload-plugins'\"}\n";
+        let gateway = fake_gateway(&elsewhere, no);
+        let refused = reload_plugins(home, t).unwrap_err();
+        assert!(refused.contains("unknown verb"), "{refused}");
+        gateway.join().unwrap();
     }
 
     /// Hermes's startup can log far more than a pipe holds; it must not

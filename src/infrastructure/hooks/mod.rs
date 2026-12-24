@@ -292,55 +292,72 @@ pub fn install_omp_extension() -> std::io::Result<()> {
     Ok(())
 }
 
-/// Startup, both frontends: write the status plugin and, when Hermes has never
-/// been told about it (in neither `plugins.enabled` nor `plugins.disabled`),
-/// enable it on a background thread through Hermes's own
-/// `hermes plugins enable` — Hermes writes its config and reloads its gateway;
-/// clash never edits that file. A plugin the user disabled stays disabled.
-/// Returns the state found, `None` when Hermes is not installed.
+/// Startup, both frontends: write the status plugin, then on a background
+/// thread enable it through Hermes's own `hermes plugins enable` when Hermes
+/// has never been told about it (in neither `plugins.enabled` nor
+/// `plugins.disabled`), or have the running gateway load a new version of it.
+/// clash never edits Hermes's config, and a plugin the user disabled stays
+/// disabled. Returns the state found, `None` when Hermes is not installed.
 pub fn ensure_hermes_plugin(
     hermes_home: &Path,
     hermes_bin: &str,
 ) -> std::io::Result<Option<crate::infrastructure::hermes::PluginState>> {
     use crate::infrastructure::hermes::{self, PluginState};
-    if !install_hermes_plugin(hermes_home)? {
+    let Some(updated) = install_hermes_plugin(hermes_home)? else {
         return Ok(None);
-    }
+    };
     let state = hermes::plugin_state(hermes_home);
-    if state == PluginState::Unset {
-        let (home, bin) = (hermes_home.to_path_buf(), hermes_bin.to_string());
-        let spawned = std::thread::Builder::new()
-            .name("hermes-plugin-enable".into())
-            .spawn(move || {
-                // Generous: Hermes may install its Python dependencies first.
-                match hermes::enable_plugin(&bin, &home, std::time::Duration::from_secs(180)) {
-                    Ok(()) => tracing::info!("Hermes: enabled clash's status plugin"),
+    let (home, bin) = (hermes_home.to_path_buf(), hermes_bin.to_string());
+    match state {
+        PluginState::Unset => in_background("hermes-plugin-enable", move || {
+            // Generous: Hermes may install its Python dependencies first.
+            match hermes::enable_plugin(&bin, &home, std::time::Duration::from_secs(180)) {
+                Ok(()) => tracing::info!("Hermes: enabled clash's status plugin"),
+                Err(e) => tracing::warn!(
+                    "Hermes: clash's status plugin not enabled ({e}) — run \
+                     `hermes plugins enable clash-status`"
+                ),
+            }
+        }),
+        PluginState::On if updated => {
+            in_background(
+                "hermes-plugin-reload",
+                move || match hermes::reload_plugins(&home, std::time::Duration::from_secs(30)) {
+                    Ok(true) => tracing::info!("Hermes: loaded the new status plugin"),
+                    Ok(false) => {}
                     Err(e) => tracing::warn!(
-                        "Hermes: clash's status plugin not enabled ({e}) — run \
-                         `hermes plugins enable clash-status`"
+                        "Hermes: the new status plugin is not loaded yet ({e}) — run \
+                     `hermes gateway restart`"
                     ),
-                }
-            });
-        if let Err(e) = spawned {
-            tracing::warn!("Hermes: plugin enable not started: {e}");
+                },
+            )
         }
+        _ => {}
     }
     Ok(Some(state))
 }
 
+fn in_background(name: &str, work: impl FnOnce() + Send + 'static) {
+    let spawned = std::thread::Builder::new().name(name.into()).spawn(work);
+    if let Err(e) = spawned {
+        tracing::warn!("{name} not started: {e}");
+    }
+}
+
 /// Write clash's status plugin into `<hermes_home>/plugins/clash-status/`, when
-/// Hermes is installed (its home exists) — only the bytes that changed. Hermes
-/// loads it only once `plugins.enabled` lists it (see
-/// [`ensure_hermes_plugin`]). Returns whether the plugin is in place.
-pub fn install_hermes_plugin(hermes_home: &Path) -> std::io::Result<bool> {
+/// Hermes is installed (its home exists; `None` otherwise) — only the bytes
+/// that changed. Hermes loads it only once `plugins.enabled` lists it (see
+/// [`ensure_hermes_plugin`]). Returns whether anything changed.
+pub fn install_hermes_plugin(hermes_home: &Path) -> std::io::Result<Option<bool>> {
     if !hermes_home.is_dir() {
-        return Ok(false);
+        return Ok(None);
     }
     let dir = hermes_home
         .join("plugins")
         .join(crate::infrastructure::hermes::PLUGIN_NAME);
     std::fs::create_dir_all(&dir)?;
     let init = HERMES_PLUGIN_TEMPLATE.replace("{DATA_DIR}", &clash_data_dir().to_string_lossy());
+    let mut updated = false;
     for (name, body) in [
         ("plugin.yaml", HERMES_PLUGIN_MANIFEST),
         ("__init__.py", init.as_str()),
@@ -348,9 +365,10 @@ pub fn install_hermes_plugin(hermes_home: &Path) -> std::io::Result<bool> {
         let path = dir.join(name);
         if std::fs::read_to_string(&path).unwrap_or_default() != body {
             write_atomic(&path, body.as_bytes())?;
+            updated = true;
         }
     }
-    Ok(true)
+    Ok(Some(updated))
 }
 
 /// Path of the settings file that registers clash's hooks — what the daemon
@@ -626,10 +644,14 @@ mod tests {
     #[test]
     fn the_hermes_plugin_installs_only_into_an_existing_hermes_home() {
         let dir = TempDir::new().unwrap();
-        assert!(!install_hermes_plugin(&dir.path().join("absent")).unwrap());
+        assert_eq!(
+            install_hermes_plugin(&dir.path().join("absent")).unwrap(),
+            None
+        );
         assert!(!dir.path().join("absent").exists());
 
-        assert!(install_hermes_plugin(dir.path()).unwrap());
+        assert_eq!(install_hermes_plugin(dir.path()).unwrap(), Some(true));
+        assert_eq!(install_hermes_plugin(dir.path()).unwrap(), Some(false));
         let plugin = dir.path().join("plugins").join("clash-status");
         let init = std::fs::read_to_string(plugin.join("__init__.py")).unwrap();
         assert!(!init.contains("{DATA_DIR}"));
