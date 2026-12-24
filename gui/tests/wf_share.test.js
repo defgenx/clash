@@ -532,8 +532,17 @@ test("drawn pages breathe: the page's own width cap is lifted, last", () => {
   assert.equal(markWideDrawings({ querySelectorAll: () => [big, icon, nested] }), 1);
   assert.ok("data-clash-wide" in big.attrs && !("data-clash-wide" in icon.attrs) && !("data-clash-wide" in nested.attrs));
   // clash's own tab applies the same room and the same marking.
-  assert.match(extractFunction(APP, "wfExplainFrameDoc"), /return withBreathingRoom\(wfFrameWithHead\(html, head\)\);/);
+  assert.match(extractFunction(APP, "wfExplainFrameDoc"), /return withBreathingRoom\(wfFrameWithHead\(pinColorScheme\(html, dark\), head\)\);/);
   assert.match(extractFunction(APP, "wfGuardExplainFrame"), /markWideDrawings\(doc\);/);
+});
+
+test("a drawn page follows clash's theme, not the device's", () => {
+  const { pinColorScheme } = require("../dist/wf-share.js");
+  const page = "<style>@media (prefers-color-scheme: dark) { a{} } @media screen and (Prefers-Color-Scheme:light) { b{} }</style>";
+  const on = "(min-width: 0px)";
+  const off = "(max-width: 0px)";
+  assert.equal(pinColorScheme(page, true), `<style>@media ${on} { a{} } @media screen and ${off} { b{} }</style>`);
+  assert.equal(pinColorScheme(page, false), `<style>@media ${off} { a{} } @media screen and ${on} { b{} }</style>`);
 });
 
 test("the document's outline is its h2/h3 headings that carry an id", () => {

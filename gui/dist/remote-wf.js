@@ -249,8 +249,11 @@
   /// each with its health reduced to chips.
   function itemPrs(item) {
     const P = wfPrs();
-    return P.itemPrs(meta(item), item.prStack, item.prNames).map((pr) => {
-      const h = pr.health || {};
+    const all = P.itemPrs(meta(item), item.prStack, item.prNames);
+    const settled = (pr) => pr.state === "MERGED" || pr.state === "CLOSED";
+    // The open ones first; a settled one's checks and conflicts ask nothing.
+    return [...all.filter((pr) => !settled(pr)), ...all.filter(settled)].map((pr) => {
+      const h = (!settled(pr) && pr.health) || {};
       return {
         url: pr.url,
         number: prNumber(pr),
@@ -263,6 +266,8 @@
         behind: !!h.behind,
         review: h.review || "",
         unanswered: pr.unanswered || 0,
+        // Nothing left to do on it: the page folds these.
+        over: settled(pr) && !pr.unanswered,
         error: (item.prErrors && item.prErrors[pr.url]) || "",
       };
     });

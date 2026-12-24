@@ -149,6 +149,27 @@ test("PRs: primary first, health as states", () => {
   );
 });
 
+test("PRs: the settled ones come last, ask nothing, and fold", () => {
+  const url = (n) => `https://github.com/o/r/pull/${n}`;
+  const broken = { checks: "fail", failing: ["ci"], mergeable: "conflicts" };
+  const prs = w.itemPrs({
+    project: "p",
+    slug: "s",
+    meta: {
+      pr: { url: url(1), state: "MERGED", health: broken },
+      linkedPrs: [
+        { url: url(2), state: "OPEN", health: broken },
+        { url: url(3), state: "CLOSED", unansweredComments: 1 },
+      ],
+    },
+  });
+  assert.deepEqual(prs.map((p) => p.number), [2, 1, 3]);
+  assert.equal(prs[0].checks, "fail");
+  assert.deepEqual([prs[1].checks, prs[1].failing, prs[1].conflicts], ["", [], false]);
+  // An unanswered thread keeps a closed one in sight.
+  assert.deepEqual(prs.map((p) => p.over), [false, true, false]);
+});
+
 test("the list: filters, counts and search", () => {
   const items = [
     item("diff-review", { slug: "a" }, { title: "Billing export" }),

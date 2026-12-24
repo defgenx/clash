@@ -430,7 +430,9 @@ Tap an item for its page:
   approve → done…).
 - **Overview**: the actions the stage allows, the agent (and its terminal),
   the last hand-off, the check run, the last agent review, the PRs with
-  their CI, conflicts, review and unanswered threads, and the waves.
+  their CI, conflicts, review and unanswered threads, and the waves. Open
+  PRs come first; more than three merged or closed ones with nothing left
+  to answer fold behind *Show N merged or closed*.
 - **Questions**: the decisions its agents asked in their hand-offs. Answer
   one by tapping an option, typing your own words, or *Let the agent
   decide*; *Drop* removes one nobody needs. The answer is the one the
@@ -439,7 +441,11 @@ Tap an item for its page:
   option, the tab lists its picks with *Take Jev's picks* (two taps; nothing
   is answered until then), and *Next* says how many it has a pick for.
 - **Docs**: the plan, the hand-off, the change requests, the agent reviews,
-  the explanations and the plan-vs-changes report, as rendered markdown.
+  the explanations and the plan-vs-changes report, as rendered markdown. On
+  a phone a table of three columns or more becomes one card per row, each
+  value under its column's name. Tap a diagram to see it at full size,
+  scrolling sideways, and again to fit it. A drawn page is as tall as its
+  content and follows clash's theme, not the device's.
 
 The page is laid out for a phone first. On a tablet the list becomes a grid
 of cards, and held sideways an item's page splits in two: where it stands

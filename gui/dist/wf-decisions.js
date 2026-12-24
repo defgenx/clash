@@ -10,6 +10,7 @@
 (function () {
   "use strict";
   const pipe = () => (typeof module !== "undefined" && module.exports ? require("./wf-pipeline.js") : window);
+  const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
 
 
   /// The answer that hands a decision back to the agent. The executor skill
@@ -170,8 +171,18 @@
     } appended under ### Decisions.`;
   }
 
+  /// Inline markdown of an agent's one-line question: `code` and **bold**,
+  /// over escaped text.
+  function wfInlineMd(text) {
+    return words()
+      .escapeHtml(text || "")
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  }
+
   const api = {
     AGENT_DECIDES,
+    wfInlineMd,
     isAgentDecision,
     unsentAnswersNote,
     openDecisions,

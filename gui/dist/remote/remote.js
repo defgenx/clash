@@ -3191,15 +3191,25 @@
     else if (itemTab === "docs") renderDocs(root, item, docList);
     else renderOverview(root, item, actions, notes, agentListed ? agent : "");
     host.scrollTop = fresh ? 0 : scroll;
-    // The current stage centred in its strip, without scrollIntoView, which
-    // would scroll the page too.
-    const cur = hero.querySelector(".wf-pipe-node.current");
-    const strip = cur && cur.closest(".r-wf-pipe");
-    if (strip) {
-      const a = strip.getBoundingClientRect();
-      const c = cur.getBoundingClientRect();
-      strip.scrollLeft += c.left - a.left - (a.width - c.width) / 2;
-    }
+    centreIn(hero.querySelector(".r-wf-pipe"), ".wf-pipe-node.current");
+    centreIn(root.querySelector(".r-filters"), ".on");
+  }
+
+  /// Scroll `strip` sideways to centre its `sel`, without scrollIntoView,
+  /// which would scroll the page too.
+  function centreIn(strip, sel) {
+    const cur = strip && strip.querySelector(sel);
+    if (!cur) return;
+    const a = strip.getBoundingClientRect();
+    const c = cur.getBoundingClientRect();
+    strip.scrollLeft += c.left - a.left - (a.width - c.width) / 2;
+  }
+
+  /// An agent's one-line text, its `code` and **bold** drawn as on the desktop.
+  function inlineMd(cls, text, tag = "span") {
+    const e = el(tag, cls);
+    e.innerHTML = wfInlineMd(text);
+    return e;
   }
 
   /// The desktop's stepper, scrolling sideways on a phone.
@@ -3294,6 +3304,8 @@
     return !!r.ok;
   }
 
+  let prsUnfolded = ""; // the item whose merged and closed PRs are listed
+
   function renderOverview(root, item, actions, notes, agent) {
     const m = item.meta || {};
     if (actions.length || notes.length || !actionsOn()) {
@@ -3361,7 +3373,9 @@
     if (prs.length) {
       const card = el("section", "r-card");
       card.append(el("div", "r-card-h", prs.length > 1 ? `PULL REQUESTS · ${prs.length}` : "PULL REQUEST"));
-      for (const pr of prs) {
+      const over = prs.filter((pr) => pr.over);
+      const fold = over.length > 3 && prsUnfolded !== view.key;
+      for (const pr of fold ? prs.filter((p) => !p.over) : prs) {
         const row = el("div", "r-row r-tap");
         row.append(el("span", `wf-chip wf-pr-state-${pr.state}`, `#${pr.number} ${pr.state}`));
         row.append(el("span", "r-row-main proj", pr.repo));
@@ -3374,6 +3388,15 @@
         card.append(row);
         if (pr.failing.length) card.append(el("p", "hint r-card-note", `Failing: ${pr.failing.join(", ")}`));
         if (pr.error) card.append(el("p", "hint r-card-note", pr.error));
+      }
+      if (over.length > 3) {
+        card.append(
+          button(fold ? `Show ${over.length} merged or closed` : "Hide the merged and closed", "r-btn wide", () => {
+            prsUnfolded = fold ? view.key : "";
+            itemKey = "";
+            renderView(false, true);
+          }),
+        );
       }
       root.append(card);
     }
@@ -3423,7 +3446,7 @@
   function renderQuestions(root, item) {
     const m = decisionsModel(item);
     const sum = decisionsSummary(m);
-    const dh = el("div", "wf-dec-head r-pad");
+    const dh = el("div", "wf-dec-head");
     const line = el("div", "wf-dec-headline");
     line.append(el("span", "wf-dec-title", sum.headline));
     dh.append(line);
@@ -3441,8 +3464,8 @@
     for (const d of m.settled.slice(0, 8)) {
       const card = el("section", `wf-decision settled${d.status === "dropped" ? " dropped" : ""}`);
       const h = el("div", "wf-decision-head");
-      h.append(el("span", "wf-decision-id", d.id), el("span", "wf-decision-text", d.text));
-      card.append(h, el("div", "wf-decision-meta", d.status === "dropped" ? "dropped" : `${d.answer} — ${d.state}`));
+      h.append(el("span", "wf-decision-id", d.id), inlineMd("wf-decision-text", d.text));
+      card.append(h, inlineMd("wf-decision-meta", d.status === "dropped" ? "dropped" : `${d.answer} — ${d.state}`, "div"));
       list.append(card);
     }
   }
@@ -3545,9 +3568,16 @@
     return libs.get(src);
   }
 
-  /// What the desktop adds to rendered markdown: code fences coloured, and
-  /// mermaid fences drawn (docs/remote.md → Security).
+  /// What the desktop adds to rendered markdown (code fences coloured, mermaid
+  /// fences drawn: docs/remote.md → Security), and tables a phone can read.
   function dressMd(target) {
+    for (const table of target.querySelectorAll("table")) {
+      const names = [...table.querySelectorAll("thead th")].map((th) => th.textContent.trim());
+      const box = el("div", `r-table${names.length > 2 ? " stack" : ""}`);
+      for (const row of table.querySelectorAll("tbody tr")) [...row.children].forEach((td, i) => (td.dataset.label = names[i] || ""));
+      table.replaceWith(box);
+      box.append(table);
+    }
     const fences = [...target.querySelectorAll("pre > code[class*='language-']")];
     const code = fences.filter((c) => !c.classList.contains("language-mermaid"));
     if (code.length) {
@@ -3586,6 +3616,8 @@
         const fig = el("figure", "wf-mmd");
         const holder = el("div", "wf-mermaid");
         holder.innerHTML = svg;
+        const drawn = holder.querySelector("svg");
+        if (drawn) tapToZoom(holder, drawn);
         fig.append(holder);
         pre.replaceWith(fig);
       } catch (_) {
@@ -3600,23 +3632,44 @@
     }
   }
 
+  /// A drawing fitted to a phone is too small to read: a tap shows it at its
+  /// own size, scrolling sideways in `holder`, and another fits it again.
+  function tapToZoom(holder, svg) {
+    const width = svg.viewBox.baseVal ? svg.viewBox.baseVal.width : 0;
+    if (!width) return;
+    let full = false;
+    svg.style.cursor = "zoom-in";
+    svg.addEventListener("click", (ev) => {
+      if (ev.target.closest("a")) return;
+      full = !full;
+      holder.style.overflowX = "auto";
+      holder.style.textAlign = full ? "left" : "";
+      for (const [k, v] of [["width", `${Math.ceil(width)}px`], ["max-width", "none"], ["max-height", "none"]]) {
+        if (full) svg.style.setProperty(k, v, "important");
+        else svg.style.removeProperty(k);
+      }
+      svg.style.cursor = full ? "zoom-out" : "zoom-in";
+    });
+  }
+
   /// An agent's drawn page, in a frame that runs no script and never in this
   /// page's own markup (docs/remote.md → Security). The frame cannot read the
   /// page's colours, so they travel in its head.
   function drawnFrame(html) {
     const cs = getComputedStyle(document.documentElement);
     const v = (name, fallback) => (cs.getPropertyValue(name) || fallback).trim();
+    const dark = !document.documentElement.classList.contains("theme-light");
     const head =
       `<base href="about:srcdoc"><meta name="clash-explain" content="1"><meta charset="utf-8">` +
       `<meta name="viewport" content="width=device-width, initial-scale=1">` +
-      `<style>body{margin:0;padding:14px;background:${v("--bg-sidebar", "#111")};color:${v("--fg", "#eee")};` +
+      `<style>:root{color-scheme:${dark ? "dark" : "light"}}body{margin:0;padding:14px;background:${v("--bg-sidebar", "#111")};color:${v("--fg", "#eee")};` +
       `font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}a{color:${v("--accent", "#4a9")}}` +
       `svg{max-width:100%;height:auto}pre{overflow-x:auto}table{border-collapse:collapse}` +
       `td,th{border:1px solid ${v("--border", "#333")};padding:4px 8px}` +
       `code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}` +
       `.box,.node{border:1px solid ${v("--border", "#333")};border-radius:8px;padding:8px 10px;background:${v("--bg-raised", "#1a1a1a")}}` +
       `a[href^="#node-"]{color:inherit;text-decoration:none}</style>`;
-    const text = String(html || "");
+    const text = pinColorScheme(html, dark);
     const srcdoc = withBreathingRoom(
       /<head(\s[^>]*)?>/i.test(text)
         ? text.replace(/<head(\s[^>]*)?>/i, (m) => `${m}${head}`)
@@ -3639,6 +3692,26 @@
         return;
       }
       markWideDrawings(doc);
+      // As tall as its page, so the finger scrolls one thing. Several passes:
+      // the drawings' own height limit follows the frame's.
+      const fit = () => {
+        frame.style.height = "";
+        for (let i = 0; i < 4; i++) frame.style.height = `${doc.documentElement.scrollHeight + 1}px`;
+      };
+      for (const svg of doc.querySelectorAll("svg[data-clash-wide]")) {
+        const holder = doc.createElement("div");
+        svg.replaceWith(holder);
+        holder.append(svg);
+        tapToZoom(holder, svg);
+        svg.addEventListener("click", fit);
+      }
+      // Fits now, and again when the phone is turned.
+      let width = 0;
+      new ResizeObserver(() => {
+        if (frame.clientWidth === width) return;
+        width = frame.clientWidth;
+        requestAnimationFrame(fit);
+      }).observe(frame);
       doc.addEventListener(
         "click",
         (ev) => {
@@ -4501,7 +4574,7 @@
     card.append(el("div", "r-card-h", "🧭 JEV"));
     for (const p of picks) {
       const row = el("div", "r-row");
-      row.append(el("span", "wf-decision-id", p.id), el("span", "r-row-main", p.answer), el("span", "wf-chip wf-jev", `${p.pct}%`));
+      row.append(el("span", "wf-decision-id", p.id), inlineMd("r-row-main", p.answer), el("span", "wf-chip wf-jev", `${p.pct}%`));
       card.append(row);
     }
     card.append(el("p", "r-card-note dim", "Jev's confident picks. Nothing is answered until you take them."));
@@ -4546,7 +4619,7 @@
   function openCard(item, d, iteration, jev) {
     const card = el("section", "wf-decision open");
     const h = el("div", "wf-decision-head");
-    h.append(el("span", "wf-decision-id", d.id), el("span", "wf-decision-text", d.text));
+    h.append(el("span", "wf-decision-id", d.id), inlineMd("wf-decision-text", d.text));
     card.append(h);
     const age = decisionAge(d, iteration);
     if (age.text) card.append(el("div", `wf-decision-meta${age.stale ? " wf-decision-stale" : ""}`, age.text));
@@ -4555,7 +4628,7 @@
       const opts = el("div", "wf-decision-options");
       for (const o of d.options) {
         const b = button("", `wf-decision-option${o.recommended ? " recommended" : ""}`);
-        b.append(el("span", "wf-decision-key", o.key), el("span", "wf-decision-option-text", o.text));
+        b.append(el("span", "wf-decision-key", o.key), inlineMd("wf-decision-option-text", o.text));
         if (o.recommended) b.append(el("span", "wf-chip wf-done", "recommended"));
         if (jev && jev.key === o.key) b.append(el("span", "wf-chip wf-jev", `Jev · ${jev.pct}%`));
         b.onclick = () => answer(o.label, b);
@@ -4565,7 +4638,7 @@
     }
     if (d.recommendedText) {
       const rec = el("div", "wf-decision-rec");
-      rec.append(el("span", "wf-chip wf-done", "recommended"), document.createTextNode(` ${d.recommendedText}`));
+      rec.append(el("span", "wf-chip wf-done", "recommended"), inlineMd("", d.recommendedText));
       card.append(rec);
     }
     const free = el("div", "wf-decision-free");

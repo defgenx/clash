@@ -179,7 +179,7 @@ test("the Decisions view renders its cards and wires every button", async () => 
     wfSelfWriteAt: 0,
   };
   vm.createContext(sandbox);
-  vm.runInContext(extractFunction(APP, "wfInlineMd"), sandbox);
+  sandbox.wfInlineMd = D.wfInlineMd;
   vm.runInContext(extractFunction(APP, "renderWfDecisionsView"), sandbox);
   const item = { project: "p", slug: "s", meta: { iteration: 4 }, decisions };
   const body = stubEl();
@@ -285,7 +285,7 @@ test("a decision can be handed back to the agent, one at a time or all at once",
     wfSelfWriteAt: 0,
   };
   vm.createContext(sandbox);
-  vm.runInContext(extractFunction(APP, "wfInlineMd"), sandbox);
+  sandbox.wfInlineMd = D.wfInlineMd;
   vm.runInContext(extractFunction(APP, "renderWfDecisionsView"), sandbox);
   const body = stubEl();
   await sandbox.renderWfDecisionsView(body, stubEl(), { project: "p", slug: "s", ...item }, {});

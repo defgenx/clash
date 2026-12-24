@@ -5550,7 +5550,7 @@ body.layout-topbar #rail-settings { left: auto; right: 12px; top: 52px; bottom: 
 }
 .wf-dec-empty { margin: 32px 16px; text-align: center; max-width: 70ch; }
 .wf-dec-empty-mark { font-size: 28px; opacity: 0.6; }
-.wf-decisions { margin: 6px 16px 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(560px, 1fr)); align-items: start; gap: 10px; }
+.wf-decisions { margin: 6px 16px 16px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(560px, 100%), 1fr)); align-items: start; gap: 10px; }
 .wf-decision {
   padding: 12px 14px;
   border: 1px solid var(--border);
@@ -5572,7 +5572,7 @@ body.layout-topbar #rail-settings { left: auto; right: 12px; top: 52px; bottom: 
   padding: 0 6px;
   line-height: 18px;
 }
-.wf-decision-text { flex: 1; }
+.wf-decision-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .wf-decision-text code, .wf-decision-option-text code, .wf-decision-answer code, .wf-dec-explain code {
   font-size: 11.5px;
   background: var(--bg-raised);
@@ -5612,7 +5612,7 @@ body.layout-topbar #rail-settings { left: auto; right: 12px; top: 52px; bottom: 
   color: var(--fg);
 }
 .wf-decision-option.recommended .wf-decision-key { background: var(--green); color: var(--on-accent); }
-.wf-decision-option-text { flex: 1; line-height: 1.4; }
+.wf-decision-option-text { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
 .wf-decision-rec { margin: 8px 0 4px; font-size: 12.5px; display: flex; align-items: baseline; gap: 8px; }
 .wf-decision-free { margin-top: 8px; }
 .wf-decision-free textarea {

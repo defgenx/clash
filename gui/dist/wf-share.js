@@ -324,6 +324,14 @@
     return at < 0 ? html + style : html.slice(0, at) + style + html.slice(at);
   }
 
+  /// A drawn page's `prefers-color-scheme` rules follow clash's theme, not the
+  /// device's: the page is drawn on the theme's background.
+  function pinColorScheme(html, dark) {
+    return String(html || "").replace(/\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)/gi, (_, scheme) =>
+      (scheme.toLowerCase() === "dark") === dark ? "(min-width: 0px)" : "(max-width: 0px)",
+    );
+  }
+
   /// Mark a drawn page's large drawings so FRAME_BREATHE_STYLE scales them to
   /// the pane: an outermost `<svg>` whose viewBox is at least 400 units wide.
   /// Icons and inline glyphs stay their size. The saved page's explorer
@@ -1538,6 +1546,7 @@ ${shareDocSection(bodyHtml, { plain: true })}
     shareExplanationChapter,
     shareFrameDoc,
     withBreathingRoom,
+    pinColorScheme,
     markWideDrawings,
     explainOutline,
     shareViewer,

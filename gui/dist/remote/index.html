@@ -498,8 +498,13 @@
   .r-item-head { padding: 14px 14px 4px; }
   .r-item-head h2 { margin: 0 0 6px; font-size: 18px; line-height: 1.3; }
   .r-item-sub { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 12px; color: var(--fg-dim); }
-  body.remote .wf-decisions { margin: 6px 10px 16px; }
-  body.remote .wf-decision-option { width: 100%; text-align: left; }
+  body.remote .wf-dec-head { margin: 10px 12px 0; }
+  body.remote .wf-decisions { margin: 10px 12px 16px; }
+  .wf-decisions > .r-card { margin: 0; }
+  body.remote .wf-decision-option { width: 100%; text-align: left; flex-wrap: wrap; }
+  /* The words take the row; the badges follow, or go under them. */
+  body.remote .wf-decision-option-text { flex: 1 1 calc(100% - 30px); }
+  .wf-decision-meta code, .r-row-main code { padding: 0 3px; border-radius: 3px; background: var(--bg-raised); font-size: 0.9em; }
   body.remote .wf-inline-actions { display: flex; gap: 8px; flex-wrap: wrap; }
   body.remote .wf-inline-actions button { min-height: 40px; }
 
@@ -538,7 +543,7 @@
   .r-next .r-btn { margin-top: 12px; }
   .r-seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; margin: 14px 12px 0; padding: 3px; border-radius: 11px; border: 1px solid var(--border); background: var(--bg-sidebar); }
   /* The item's sections stay in reach while a long document scrolls. */
-  .r-item-body > .r-seg { position: sticky; top: 8px; z-index: 3; box-shadow: var(--shadow-soft); }
+  .r-item-body > .r-seg { position: sticky; top: 0; z-index: 3; box-shadow: 0 -7px 0 7px var(--bg), var(--shadow-soft); }
   .r-seg button { min-height: 34px; padding: 6px; border: 0; border-radius: 8px; background: none; color: var(--fg-dim); font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; white-space: nowrap; }
   .r-seg button.on { background: var(--bg-active); color: var(--fg); box-shadow: var(--shadow-soft); }
   .r-seg.r-seg-in { margin: 6px 0 0; }
@@ -547,6 +552,8 @@
   .r-card-note { margin: 6px 0 0; font-size: 12.5px; line-height: 1.45; }
   .r-wf-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .r-wf-acts .r-btn { min-height: 46px; }
+  /* No button left alone on half a row. */
+  .r-wf-acts .r-btn.primary ~ .r-btn:last-child:nth-child(even), .r-wf-acts:not(:has(.primary)) .r-btn:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .r-wf-acts .r-btn.primary, .r-wf-acts .r-btn:only-child { grid-column: 1 / -1; }
   .r-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 0; font-size: 13.5px; }
   .r-row + .r-row { border-top: 1px solid var(--border); }
@@ -562,7 +569,22 @@
   .r-doc-frame { display: block; width: 100%; height: 72vh; height: 72dvh; border: 0; background: var(--bg-sidebar); }
   body.remote .r-doc .wf-md { font-size: 14px; line-height: 1.6; }
   body.remote .r-doc .wf-md pre { overflow-x: auto; overflow-y: hidden; overflow-wrap: normal; }
-  body.remote .r-doc .wf-md table { display: block; overflow-x: auto; overflow-y: hidden; overflow-wrap: normal; }
+  .r-table { max-width: 100%; margin: 8px 0; overflow-x: auto; overflow-y: hidden; overflow-wrap: normal; }
+  body.remote .r-table > table { display: table; width: max-content; max-width: none; margin: 0; overflow: visible; }
+  .r-table td { max-width: 420px; overflow-wrap: break-word; }
+  /* On a phone two columns share the width, and a wider table's rows become
+     cards, each cell under its column's name. */
+  @container detail (max-width: 639px) {
+    body.remote .r-table > table { width: 100%; }
+    .r-table td { max-width: none; overflow-wrap: anywhere; }
+    .r-table.stack > table, .r-table.stack tbody, .r-table.stack tr, .r-table.stack td { display: block; }
+    .r-table.stack thead { display: none; }
+    .r-table.stack tr { margin-bottom: 10px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 10px; }
+    body.remote .r-table.stack td { padding: 6px 0; border: 0; font-size: 13px; }
+    .r-table.stack td + td { border-top: 1px solid var(--border); }
+    .r-table.stack td::before { content: attr(data-label); display: block; color: var(--fg-dim); font-size: 11px; font-weight: 700; }
+    .r-table.stack td:empty { display: none; }
+  }
 
   /* A bottom sheet: a change request, a check run. */
   #r-bscrim { position: fixed; inset: 0; z-index: 40; background: var(--scrim); opacity: 0; pointer-events: none; transition: opacity 0.25s; }
@@ -673,6 +695,7 @@
     /* A flex column would shrink auto-margined children: the stream is centred whole. */
     .r-enter.sv-root { max-width: 1080px; margin: 0 auto; }
     .r-enter.sv-root > * { max-width: none; margin-left: 0; margin-right: 0; }
+    .r-enter > .r-hero, .r-enter > .r-wf-list { width: calc(100% - 24px); box-sizing: border-box; }
     .r-wf-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 0 10px; align-items: start; }
     .r-wf-list > .section-label, .r-wf-list > .r-empty { grid-column: 1 / -1; }
     .r-wf-list .r-wf-card { margin: 0 0 10px; }

@@ -1229,7 +1229,8 @@ function wfExplainFrameDoc(html) {
   const head =
     `<base href="about:srcdoc"><meta name="clash-explain" content="1">` +
     `<meta charset="utf-8"><style>${style}</style>`;
-  return withBreathingRoom(wfFrameWithHead(html, head));
+  const dark = !document.documentElement.classList.contains("theme-light");
+  return withBreathingRoom(wfFrameWithHead(pinColorScheme(html, dark), head));
 }
 
 /// Put `head` at the start of the page's <head> — creating one when a full
@@ -1884,14 +1885,6 @@ function renderWfWavesView(body, root, item) {
 /// each open one with its options as buttons, a free answer and Drop; the
 /// answered and dropped ones folded below. Model: wf-decisions.js; contract:
 /// docs/workflows.md → Decisions.
-/// Inline markdown of an agent's one-line question: `code` and **bold**,
-/// over escaped text.
-function wfInlineMd(text) {
-  return escapeHtml(text || "")
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
-    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-}
-
 /// The Decisions sub-view: every question the agents asked in their
 /// hand-offs, answered here once and handed to the next round. Model in
 /// gui/dist/wf-decisions.js; contract in docs/workflows.md → Decisions.
