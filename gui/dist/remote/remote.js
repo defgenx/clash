@@ -2378,7 +2378,10 @@
     invoke: convInvoke,
     keeperEl: el,
     svgIcon,
-    renderMarkdown: renderMd,
+    renderMarkdown: (target, text) => {
+      renderMd(target, text);
+      dressMd(target);
+    },
     busyButton: convBusy,
     flashToast: flash,
     uiAlert: (text) => flash(String(text)),

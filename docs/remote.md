@@ -259,7 +259,10 @@ the inbox or the Sessions tab:
   sending into a turn under way is offered only with `remote.control`. The switch shows the
   terminal instead and back at any time; the phone remembers a switch to the
   terminal (`localStorage`, nothing else), and a wild session, which has a
-  terminal only, shows no switch. The paperclip attaches photos and files. Not
+  terminal only, shows no switch. The thread itself only scrolls up and down:
+  tables fold and diagrams are drawn to the width as in a document, and only a
+  long line of code scrolls sideways, in its own box. The paperclip attaches
+  photos and files. Not
   on the phone yet: subagent cards and `@` file mentions.
 - **Its screen, live**, on the Terminal side of the switch: drawn by the desktop's terminal (xterm) with your
   terminal palette and font, filling the pane with its latest line at the
