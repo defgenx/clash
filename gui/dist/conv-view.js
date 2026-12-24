@@ -2421,7 +2421,7 @@
       const els = ctl.stripEls;
       const glyph = agentGlyph(caps);
       convGlyphSet(els.agentMark, glyph);
-      const moreName = `${caps.label ? `${caps.label}: ` : ""}model, effort and mode`;
+      const moreName = `${caps.label ? `${caps.label}: ` : ""}model and effort`;
       els.more.setAttribute("aria-label", moreName);
       els.more.title = moreName;
       els.agentName.textContent = v.agent;
