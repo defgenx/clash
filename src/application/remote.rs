@@ -860,12 +860,12 @@ fn is_agent_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
-/// A transcript stamp is `<len>:<ms>` or a message tally (`m3:120`): short and
-/// plain. Anything else cannot be a stamp this clash made, so it asks for a
+/// A transcript stamp is `<len>:<ms>`, or a message tally followed by the
+/// stamps of a database's files (`m3:120:ab.4096:17_0:0`). Anything else cannot be a stamp this clash made, so it asks for a
 /// full read.
 fn is_stamp(stamp: &str) -> bool {
     !stamp.is_empty()
-        && stamp.len() <= 64
+        && stamp.len() <= 128
         && stamp
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'.' | b'-' | b'_'))
@@ -1983,7 +1983,7 @@ mod tests {
         // Not a stamp this clash made: a full read, not an error.
         assert_eq!(turns_query("stamp=a/b").unwrap().stamp, None);
         assert_eq!(
-            turns_query(&format!("stamp={}", "1".repeat(65)))
+            turns_query(&format!("stamp={}", "1".repeat(129)))
                 .unwrap()
                 .stamp,
             None

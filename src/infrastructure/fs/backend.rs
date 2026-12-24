@@ -259,6 +259,17 @@ impl FsBackend {
             .transcript(project, session_id)
     }
 
+    /// The files session `id`'s messages are written in when it has no
+    /// transcript (`SessionStore::database_files`).
+    pub fn database_files(&self, id: &str) -> Vec<PathBuf> {
+        self.stores
+            .iter()
+            .map(|s| (s, s.database_files()))
+            .find(|(s, files)| !files.is_empty() && s.holds("", id))
+            .map(|(_, files)| files)
+            .unwrap_or_default()
+    }
+
     /// A subagent's transcript, and its `.meta.json` beside it.
     pub fn subagent_file(
         &self,

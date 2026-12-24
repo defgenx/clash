@@ -1054,8 +1054,10 @@ until pointed at; `syncFaceButton` in `gui/dist/app/conversation.js`). The new-s
   waits behind a held one, and a held read's answer older than what is
   painted is dropped. A turn that starts or ends asks for the session list
   at once (`turnMoved`), so the composer's state follows the transcript, not
-  the next refresh. A conversation with no file (Hermes) is held a second at
-  most. Closing the tab stops it.
+  the next refresh. Hermes keeps no file per conversation: the read watches
+  its database instead (`SessionStore::database_files`), so a message shows as
+  soon as Hermes saves it. A conversation written nowhere yet is held a second
+  at most. Closing the tab stops it.
 - **When a turn is over.** A turn ends with the agent's last reply, an
   interruption, or one of the lines Claude Code writes only once a turn is
   over (`turn_duration`, the `away_summary` recap, an automatic continue that

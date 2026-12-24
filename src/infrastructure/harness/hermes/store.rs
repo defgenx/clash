@@ -43,6 +43,10 @@ impl SessionStore for Store {
         self.conversation_of(id).is_some()
     }
 
+    fn database_files(&self) -> Vec<PathBuf> {
+        hermes::database_files(&self.home).to_vec()
+    }
+
     fn conversation(&self, _project: &str, id: &str) -> Vec<ConversationMessage> {
         let Some(c) = self.conversation_of(id) else {
             return Vec::new();

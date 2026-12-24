@@ -2702,9 +2702,9 @@ const TURNS_WATCH_TICK_MS: u64 = 50;
 /// a `/clear` moves a live session to a new one.
 const TURNS_RESOLVE_EVERY: u32 = 10;
 
-/// Hold a turns read until the transcript's stamp is no longer `stamp`, or
-/// `wait_ms` (capped) went by. A conversation with no file (Hermes) is
-/// held a second at most: its stamp is its messages, read by the caller.
+/// Hold a turns read until the files of the conversation are no longer the
+/// ones `stamp` was read from (its last part), or `wait_ms` (capped) went by.
+/// One written nowhere yet is held a second at most.
 async fn wait_for_turns(
     app: &tauri::AppHandle,
     project: &str,
@@ -2716,29 +2716,34 @@ async fn wait_for_turns(
     use std::time::{Duration, Instant};
     let wait = Duration::from_millis(wait_ms.min(clash::application::remote::MAX_TURNS_WAIT_MS));
     let deadline = Instant::now() + wait;
-    let mut file = None;
+    let mut files = Vec::new();
     for look in 0u32.. {
         if look % TURNS_RESOLVE_EVERY == 0 {
             let (app, project, id) = (app.clone(), project.to_string(), session_id.to_string());
             let agent = agent_id.map(str::to_string);
-            file = blocking(move || {
+            files = blocking(move || {
                 let state = app.state::<GuiState>();
                 let candidates = project_dir_candidates(&state, &project, &id);
-                transcript_file(&state, &candidates, &id, agent.as_deref())
+                match transcript_file(&state, &candidates, &id, agent.as_deref()) {
+                    Some(file) => vec![file],
+                    None => state.backend.database_files(&id),
+                }
             })
             .await
-            .ok()
-            .flatten();
+            .unwrap_or_default();
         }
         let left = deadline.saturating_duration_since(Instant::now());
-        match &file {
-            _ if left.is_zero() => return,
-            Some(f) if clash::infrastructure::activity::file_stamp(f) != stamp => return,
-            Some(_) => {
-                tokio::time::sleep(left.min(Duration::from_millis(TURNS_WATCH_TICK_MS))).await
-            }
-            None => return tokio::time::sleep(left.min(Duration::from_secs(1))).await,
+        if left.is_zero() {
+            return;
         }
+        if files.is_empty() {
+            return tokio::time::sleep(left.min(Duration::from_secs(1))).await;
+        }
+        let now = clash::infrastructure::activity::files_stamp(&files);
+        if stamp.rsplit('.').next() != Some(now.as_str()) {
+            return;
+        }
+        tokio::time::sleep(left.min(Duration::from_millis(TURNS_WATCH_TICK_MS))).await;
     }
 }
 
@@ -2793,6 +2798,9 @@ async fn session_turns(
         if agent_id.is_some() {
             return Err("this subagent's transcript is gone".into());
         }
+        // Before the messages are read: a write meanwhile then shows as a
+        // change to the next held read.
+        let written = io::files_stamp(&state.backend.database_files(&session_id));
         let mut messages = Vec::new();
         for proj in &candidates {
             messages = state
@@ -2808,7 +2816,7 @@ async fn session_turns(
         let seen = state.backend.live_model(&session_id);
         let value = seen.as_ref().map(|(value, _)| value.clone());
         let now = format!(
-            "m{}:{}:{}",
+            "m{}:{}:{}.{written}",
             pairs.len(),
             pairs.last().map_or(0, |(_, t)| t.len()),
             stamp_of(value.as_deref().unwrap_or(""))

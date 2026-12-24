@@ -267,12 +267,18 @@ pub fn open_uri(db: &Path, wal_exists: bool) -> String {
     }
 }
 
+/// Where a write to the store lands: the write-ahead log while Hermes's
+/// gateway runs, then the database.
+pub fn database_files(home: &Path) -> [PathBuf; 2] {
+    [state_db(home), home.join("state.db-wal")]
+}
+
 fn open(home: &Path) -> Option<rusqlite::Connection> {
-    let db = state_db(home);
+    let [db, wal] = database_files(home);
     if !db.is_file() {
         return None;
     }
-    let wal = home.join("state.db-wal").exists();
+    let wal = wal.exists();
     let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
         | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
         | rusqlite::OpenFlags::SQLITE_OPEN_URI;
@@ -705,6 +711,34 @@ mod tests {
         assert_eq!(msgs.len(), 2);
         assert_eq!(msgs[1].0, "assistant");
         assert!(load_conversations(&dir.path().join("missing")).is_empty());
+    }
+
+    /// What a held read of an open conversation watches: a message moves the
+    /// files' stamp while the gateway holds the log open, and the phone can
+    /// send the stamp back.
+    #[test]
+    fn a_new_message_moves_the_stamp_of_the_database_files() {
+        use crate::infrastructure::activity::files_stamp;
+        let dir = tempfile::TempDir::new().unwrap();
+        let conn = rusqlite::Connection::open(state_db(dir.path())).unwrap();
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             CREATE TABLE messages (id INTEGER PRIMARY KEY, content TEXT);",
+        )
+        .unwrap();
+        let files = database_files(dir.path());
+        let before = files_stamp(&files);
+        assert_eq!(files_stamp(&files), before);
+        conn.execute("INSERT INTO messages (content) VALUES ('hi')", [])
+            .unwrap();
+        assert_ne!(files_stamp(&files), before);
+
+        // A long conversation in a store of over 10 GB.
+        let stamp =
+            "m99999:999999:ffffffffffffffff.12345678901:1797618709251_12345678901:1797618709251"
+                .to_string();
+        let query = crate::application::remote::turns_query(&format!("stamp={stamp}")).unwrap();
+        assert_eq!(query.stamp, Some(stamp));
     }
 
     /// A store that rewrote terminal rows to `source = 'local'`.

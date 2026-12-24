@@ -219,6 +219,11 @@ pub trait SessionStore: Send + Sync {
     fn transcript(&self, _project: &str, _id: &str) -> Option<PathBuf> {
         None
     }
+    /// The files it writes every conversation in, where it keeps no
+    /// transcripts (a database): one changing may be a new message.
+    fn database_files(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
     /// The transcript of its subagent `agent_id`, with a `.meta.json`
     /// beside it where the CLI writes one.
     fn subagent_file(&self, _project: &str, _id: &str, _agent_id: &str) -> Option<PathBuf> {

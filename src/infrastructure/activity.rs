@@ -165,6 +165,13 @@ pub fn file_stamp(path: &Path) -> String {
     format!("{len}:{at}")
 }
 
+/// [`file_stamp`] of several files written as one, in the characters the
+/// phone may send back (`application::remote::turns_query`).
+pub fn files_stamp(files: &[PathBuf]) -> String {
+    let stamps: Vec<String> = files.iter().map(|f| file_stamp(f)).collect();
+    stamps.join("_")
+}
+
 /// Conversations kept parsed at once; past it the cache starts over.
 const MAX_CACHED: usize = 16;
 
