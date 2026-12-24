@@ -4,6 +4,7 @@
 //! keeper*.
 
 use crate::application::keeper_report::{self, Seen, MAX_OUTPUT};
+use crate::application::time_words::epoch_ms;
 use crate::domain::activity::{AgentSummary, Picture, Run, RunEnd, Step, Todo};
 use crate::domain::keeper::{Call, CallState};
 use serde_json::Value;
@@ -1363,9 +1364,7 @@ fn settle(
 /// Epoch millis from `timestamp`: an RFC 3339 string or a number.
 fn stamp(v: &Value) -> Option<i64> {
     match v.get("timestamp")? {
-        Value::String(s) => chrono::DateTime::parse_from_rfc3339(s)
-            .ok()
-            .map(|d| d.timestamp_millis()),
+        Value::String(s) => epoch_ms(s),
         Value::Number(n) => n.as_i64(),
         _ => None,
     }

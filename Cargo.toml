@@ -60,6 +60,7 @@ vt100 = "0.15"
 
 # Data
 chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
 # Hermes keeps its sessions in SQLite (`~/.hermes/state.db`); clash only reads
 # it. Bundled, so no system libsqlite is required.
 memchr = "2"

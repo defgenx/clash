@@ -2,6 +2,7 @@
 //! credential each request went through, and list prices, since Claude Code
 //! records none. Pure; read by `infrastructure::harness::claude`.
 
+use crate::application::time_words::epoch_ms;
 use serde::Deserialize;
 
 use crate::application::usage::{call_key, Billing, Price, SessionUsage, Tokens};
@@ -160,12 +161,6 @@ impl<'de> Deserialize<'de> for Content {
         }
         d.deserialize_any(V)
     }
-}
-
-fn epoch_ms(ts: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(ts)
-        .ok()
-        .map(|t| t.timestamp_millis())
 }
 
 /// One transcript line into its session's usage.

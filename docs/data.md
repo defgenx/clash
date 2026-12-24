@@ -44,6 +44,7 @@ clash maintains its own state in `~/.clash/`, and nothing of its own under
 ├── status/{session-id}                # Instant status from hooks
 ├── watch/probe                        # Written to check that the file watcher still reports
 ├── names/{session-id}                 # Session display names
+├── limits/{session-id}                # The refused request a Hermes session stopped on
 ├── project-names/{encoded-cwd}        # Project-to-name mapping
 ├── prompts.json                       # Saved prompts of the `/` menu (gui.md → Saved prompts)
 ├── sessions.json                      # Session registry (+ sessions.json.bak)

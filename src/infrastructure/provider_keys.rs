@@ -1,6 +1,6 @@
 //! API keys the agent CLIs on this machine already hold, read so clash's own
-//! requests (Jev) need no copy (`Runtime::provider_key`: Hermes's `.env`,
-//! OMP's `agent.db`). Read only, never written, never handed to a child or
+//! requests (Jev, `limit_resets`) need no copy (`Runtime::provider_key`:
+//! Hermes's `.env`, OMP's `agent.db`). Read only, never written, never handed to a child or
 //! the webview. Order and fallbacks: `docs/workflows.md` → *Jev*.
 
 use std::path::{Path, PathBuf};

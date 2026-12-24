@@ -1,6 +1,13 @@
-//! How long ago something happened, in the words both frontends use. The
-//! desktop and the phone say the same through `agoWords` in
+//! Times read from text, and how long ago something happened in the words both
+//! frontends use. The desktop and the phone say the same through `agoWords` in
 //! `gui/dist/status-info.js`.
+
+/// Epoch millis of an RFC 3339 time.
+pub fn epoch_ms(ts: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(ts)
+        .ok()
+        .map(|t| t.timestamp_millis())
+}
 
 /// `elapsed` seconds as "just now", "5 min ago", "3 h ago", "2 d ago",
 /// "4 mo ago" or "1 y ago".

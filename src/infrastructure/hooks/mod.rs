@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::SystemTime;
 
-use crate::domain::entities::SessionStatus;
+use crate::domain::entities::{SessionStatus, UsageLimit};
 use crate::infrastructure::config::Config;
 use crate::infrastructure::fs::atomic::write_atomic;
 use crate::infrastructure::fs::dir_cache::DirCache;
@@ -34,6 +34,7 @@ use crate::infrastructure::fs::dir_cache::DirCache;
 /// Subdirectories under the clash data dir.
 const STATUS_DIR: &str = "status";
 const NAMES_DIR: &str = "names";
+const LIMITS_DIR: &str = "limits";
 const PROJECT_NAMES_DIR: &str = "project-names";
 const HOOKS_DIR: &str = "hooks";
 const HOOK_SCRIPT_NAME: &str = "status-hook.sh";
@@ -51,7 +52,8 @@ const HERMES_PLUGIN_MANIFEST: &str = "name: clash-status\nversion: \"1.0\"\n\
 description: Session status for clash (thinking, waiting, blocked on an approval)\n\
 provides_hooks:\n  - on_session_open\n  - pre_llm_call\n  - on_session_end\n  \
 - pre_approval_request\n  - post_approval_response\n  - on_human_input_request\n  \
-- on_human_input_resolved\n  - on_session_finalize\n";
+- on_human_input_resolved\n  - on_session_finalize\n  - api_request_error\n  \
+- post_api_request\n";
 
 /// The hook script that Claude Code calls on lifecycle events.
 /// It reads JSON from stdin, extracts event + session_id, and writes
@@ -426,6 +428,19 @@ pub fn read_all_statuses() -> HashMap<String, StampedStatus> {
     statuses.values().map(|(_, entry)| entry.clone()).collect()
 }
 
+/// The usage limit each Hermes session stopped on, by session id, as clash's
+/// plugin noted it.
+pub fn read_hermes_limits() -> HashMap<String, UsageLimit> {
+    static LIMITS: LazyLock<Mutex<DirCache<(String, UsageLimit)>>> = LazyLock::new(Mutex::default);
+    let mut limits = LIMITS.lock().unwrap_or_else(|e| e.into_inner());
+    limits.refresh(&clash_data_dir().join(LIMITS_DIR), |content, _| {
+        let note: serde_json::Value = serde_json::from_str(content).ok()?;
+        let id = note.get("session_id")?.as_str()?.to_string();
+        Some((id, crate::application::usage_limit::hermes(&note)?))
+    });
+    limits.values().map(|(_, entry)| entry.clone()).collect()
+}
+
 /// The session id and status of one status file (pure).
 fn parse_status(content: &str) -> Option<(String, SessionStatus)> {
     let val: serde_json::Value = serde_json::from_str(content).ok()?;
@@ -643,6 +658,56 @@ mod tests {
                 String::from_utf8_lossy(&out.stderr)
             );
         }
+    }
+
+    /// The refusal a turn ends on is noted, one Hermes sends again is not,
+    /// and the next answer removes the note.
+    #[test]
+    fn the_hermes_plugin_notes_the_refusal_a_turn_ends_on() {
+        let dir = TempDir::new().unwrap();
+        let plugin = dir.path().join("plugin.py");
+        std::fs::write(&plugin, HERMES_PLUGIN_TEMPLATE).unwrap();
+        let script = r#"
+import runpy, sys
+p = runpy.run_path(sys.argv[1])
+p["_write"].__globals__["DATA_DIR"] = sys.argv[2]
+p["_ids"]["local-1"] = "row"
+def refused(status, **kw):
+    p["_on_refused"](session_id="local-1", status_code=status, provider="openrouter",
+                     error={"type": "E", "message": "Key limit exceeded"}, max_retries=3, **kw)
+step = sys.argv[3]
+if step == "retried": refused(429, retryable=True, retry_count=0)
+if step == "last": refused(429, retryable=True, retry_count=2)
+if step == "final": refused(403, retryable=False, retry_count=0)
+if step == "answered": p["_on_answered"](session_id="local-1", model="m")
+"#;
+        let note = dir.path().join(LIMITS_DIR).join("row");
+        let run = |step: &str| {
+            let out = std::process::Command::new("python3")
+                .args(["-c", script])
+                .args([&plugin, dir.path()])
+                .arg(step)
+                .output()
+                .ok()?;
+            let err = String::from_utf8_lossy(&out.stderr).to_string();
+            assert!(out.status.success(), "{step}: {err}");
+            Some(note.exists())
+        };
+        // No python3 here: nothing to run the plugin with.
+        let Some(retried) = run("retried") else {
+            return;
+        };
+        assert!(!retried);
+        assert_eq!(run("last"), Some(true));
+        assert_eq!(run("answered"), Some(false));
+        assert_eq!(run("final"), Some(true));
+        let text = std::fs::read_to_string(&note).unwrap();
+        let note: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(note["session_id"], "row");
+        let limit = crate::application::usage_limit::hermes(&note).unwrap();
+        assert_eq!(limit.message, "Key limit exceeded");
+        assert_eq!(limit.provider, "openrouter");
+        assert!(limit.at > 0);
     }
 
     #[test]

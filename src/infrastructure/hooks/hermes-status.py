@@ -13,6 +13,7 @@ by the title clash gave it (`clash:<clash id>`), read from Hermes's own store.
 import json
 import os
 import sqlite3
+import time
 
 DATA_DIR = "{DATA_DIR}"
 TITLE_PREFIX = "clash:"
@@ -77,29 +78,50 @@ def _row_id(session_id):
     return None
 
 
-def _write(session_id, status):
-    if not session_id:
-        return
-    row_id = _row_id(session_id)
+def _write(folder, session_id, content):
+    """Write DATA_DIR/<folder>/<row id>; remove it when `content` is None."""
+    row_id = _row_id(session_id) if session_id else None
     if not row_id or "/" in row_id:
         return
-    path = os.path.join(DATA_DIR, "status", row_id)
+    path = os.path.join(DATA_DIR, folder, row_id)
     tmp = f"{path}.tmp.{os.getpid()}"
     try:
+        if content is None:
+            if os.path.exists(path):
+                os.remove(path)
+            return
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(tmp, "w") as f:
-            json.dump({"status": status, "session_id": row_id}, f)
+            json.dump({**content, "session_id": row_id}, f)
         os.replace(tmp, path)
     except Exception:
-        # Best effort: a missed status costs a stale row, never the session.
+        # Best effort: a missed write costs a stale row, never the session.
         pass
 
 
 def _on(status):
     def callback(session_id="", **_kwargs):
-        _write(session_id, status)
+        _write("status", session_id, {"status": status})
 
     return callback
+
+
+def _on_refused(session_id="", error=None, status_code=None, provider="",
+                retryable=None, retry_count=None, max_retries=None, **_kwargs):
+    """Note the request a turn stopped on; clash tells a usage limit from
+    another error. One Hermes sends again is not the end of the turn."""
+    if retryable and (retry_count or 0) + 1 < (max_retries or 1):
+        return
+    _write("limits", session_id, {
+        "at": int(time.time() * 1000),
+        "status_code": status_code,
+        "provider": provider or "",
+        "message": str((error or {}).get("message") or "")[:2000],
+    })
+
+
+def _on_answered(session_id="", **_kwargs):
+    _write("limits", session_id, None)
 
 
 def register(ctx):
@@ -113,3 +135,5 @@ def register(ctx):
     ctx.register_hook("on_human_input_request", _on("prompting"))
     ctx.register_hook("on_human_input_resolved", _on("thinking"))
     ctx.register_hook("on_session_finalize", _on("idle"))
+    ctx.register_hook("api_request_error", _on_refused)
+    ctx.register_hook("post_api_request", _on_answered)

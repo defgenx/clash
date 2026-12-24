@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use crate::domain::entities::{AgentKind, ConversationMessage, Session, Subagent};
 use crate::infrastructure::fs::backend::FsBackend;
 use crate::infrastructure::harness::SessionStore;
-use crate::infrastructure::omp;
+use crate::infrastructure::{limit_resets, omp};
 
 pub struct Store {
     home: PathBuf,
@@ -66,6 +66,7 @@ impl SessionStore for Store {
             dirty: HashSet::new(),
             initialized: true,
         };
+        limit_resets::fill(self.kind(), &self.home, &mut out);
         out
     }
 

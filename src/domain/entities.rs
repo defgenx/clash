@@ -343,6 +343,12 @@ pub struct UsageLimit {
     pub message: String,
     #[serde(default)]
     pub resets_at: i64,
+    /// When the turn was refused (epoch ms; 0 when unknown).
+    #[serde(default)]
+    pub at: i64,
+    /// The provider that refused it, where its agent has several.
+    #[serde(default)]
+    pub provider: String,
 }
 
 /// The first `max` characters of an id (ids are UUIDs and hashes).

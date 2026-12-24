@@ -277,6 +277,15 @@ when disabled.
 | `pre_approval_request`, `on_human_input_request` | `prompting` |
 | `on_session_finalize` | `idle` |
 
+Two more hooks write no status. `api_request_error` notes the refused request a
+turn stopped on in `~/.clash/limits/<session-id>` (status code, provider,
+message, time), leaving out one Hermes is about to send again;
+`post_api_request` removes the note once the provider answers. clash decides
+whether it was a usage limit (`docs/sessions.md` → *Usage limits*).
+
+A new version of the plugin takes effect when Hermes's gateway next starts
+(`hermes gateway restart`): clash rewrites the file but restarts nothing.
+
 `on_human_input_request` covers Hermes's clarify/sudo/secret prompts, which
 block on the human exactly like an approval does. The status does not depend
 on the plugin alone: a clarify panel or an approval on screen reads as

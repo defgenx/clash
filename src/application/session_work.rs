@@ -5,6 +5,7 @@
 //! Used by the keeper engine before it stashes a session (docs/keepers.md →
 //! *Sleep*).
 
+use crate::application::time_words::epoch_ms;
 use std::collections::BTreeMap;
 
 use serde_json::Value;
@@ -219,10 +220,7 @@ fn text_of(content: &Value) -> String {
 }
 
 fn stamp(v: &Value) -> Option<i64> {
-    let s = v.get("timestamp").and_then(Value::as_str)?;
-    chrono::DateTime::parse_from_rfc3339(s)
-        .ok()
-        .map(|d| d.timestamp_millis())
+    epoch_ms(v.get("timestamp")?.as_str()?)
 }
 
 #[cfg(test)]

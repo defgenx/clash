@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::domain::entities::{AgentKind, ConversationMessage, Session, SessionStatus};
 use crate::infrastructure::fs::backend::{encode_project_dir, FsBackend};
 use crate::infrastructure::harness::SessionStore;
-use crate::infrastructure::hermes;
+use crate::infrastructure::{hermes, limit_resets};
 
 pub struct Store {
     home: PathBuf,
@@ -33,10 +33,16 @@ impl SessionStore for Store {
     }
 
     fn sessions(&self) -> Vec<Session> {
-        hermes::load_conversations(&self.home)
+        let mut limits = crate::infrastructure::hooks::read_hermes_limits();
+        let mut rows: Vec<Session> = hermes::load_conversations(&self.home)
             .iter()
-            .map(|c| build_session(&self.home, c))
-            .collect()
+            .map(|c| Session {
+                limit: limits.remove(&c.row_id),
+                ..build_session(&self.home, c)
+            })
+            .collect();
+        limit_resets::fill(self.kind(), &self.home, &mut rows);
+        rows
     }
 
     fn holds(&self, _project: &str, id: &str) -> bool {

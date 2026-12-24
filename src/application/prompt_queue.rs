@@ -484,6 +484,7 @@ mod tests {
         s.limit = Some(crate::domain::entities::UsageLimit {
             message: "You've hit your 5-hour limit".into(),
             resets_at: 1_000_000,
+            ..Default::default()
         });
         let prev = |_: &str| Some(SessionStatus::Waiting);
         let due_at = 1_000_000 + RESET_MARGIN_MS;

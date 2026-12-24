@@ -80,9 +80,9 @@ footer, so their sessions never read BACKGROUND.
 ### Usage limits
 
 An agent whose provider refuses its turn for a usage limit stops at its
-prompt, and nothing moves until the limit resets. clash reads that from the
-session's transcript (`application::usage_limit::latest`, carried as
-`Session.limit`: the message and, when the provider says, the reset time):
+prompt, and nothing moves until the limit resets. clash reads that from what
+the agent keeps of the refusal (`application::usage_limit`, carried as
+`Session.limit`: the message and, when it is known, the reset time):
 
 - **Claude Code**: the answer it writes instead of a reply, flagged
   `apiError: "usage_limit_reached"` (or `error: "rate_limit"`), whose text is
@@ -91,9 +91,23 @@ session's transcript (`application::usage_limit::latest`, carried as
   automatically* notice it writes while it waits.
 - **OMP**: an assistant message that ended in an error the provider gave for
   a limit — HTTP 429 or 402, or an error saying *rate limit*, *usage limit*,
-  *quota*, *insufficient credits* or *too many requests*.
-- **Hermes** keeps its sessions in a database with no such record, so its
-  limits are not detected.
+  *budget limit*, *key limit*, *quota*, *insufficient credits* or *too many
+  requests*.
+- **Hermes**: the same reading of the refused request that clash's plugin
+  notes in `~/.clash/limits/<session-id>` ([hooks.md](hooks.md#hermes-sessions)),
+  since its database keeps no such record. The next answer removes the note.
+
+**When OMP's and Hermes's limits reset.** Their limit is usually the API
+key's. The error's own text comes first (`reset_in`): an ISO time (OpenRouter's
+budgets: *resets 2026-10-12T00:00:00.000Z*), an `x-ratelimit-reset` header, or a
+clock time (*resets 9pm (Europe/Paris)*, in the zone it names, else this
+machine's). When it gives none
+and the provider is OpenRouter, `infrastructure::limit_resets` asks
+`GET /api/v1/key` with the key that agent CLI holds, on `openrouter.ai` and then
+on `eu.openrouter.ai`: the key works again when the last of its spent budgets
+resets (`openrouter_reset`). It asks once per limit, in the background, and
+again after five minutes if the call failed. Exhausted credits and a lifetime
+budget have no reset: the session shows its limit, with no offer to continue.
 
 The limit holds until something answers after it, or its reset time passes
 (`usageLimit` in `gui/dist/status-info.js`). Meanwhile the inbox lists the
@@ -110,8 +124,7 @@ where you left off*), which goes in a minute after the reset
 follow-up queued for the session waits for the same moment
 (`prompt_queue::held_until`): sent sooner, it would be refused and lost. Only
 the queue is held, so a message you send yourself still goes at once. The queue
-lives in memory: a clash that restarts before the reset forgets it. Claude Code
-is the only agent whose limits carry a reset time.
+lives in memory: a clash that restarts before the reset forgets it.
 
 ## Session cache
 

@@ -3,6 +3,7 @@
 //! suggestions and their outcomes. IO is `infrastructure::insights`; the
 //! contract is `docs/insights.md`.
 
+use crate::application::time_words::epoch_ms;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::{Datelike, NaiveDateTime, Timelike};
@@ -207,12 +208,6 @@ struct Block {
     text: String,
     name: String,
     input: serde_json::Value,
-}
-
-fn epoch_ms(ts: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(ts)
-        .ok()
-        .map(|t| t.timestamp_millis())
 }
 
 fn between<'a>(s: &'a str, open: &str, close: &str) -> Option<&'a str> {

@@ -1,6 +1,7 @@
 //! OMP's transcripts as usage: every answer records its provider, model,
 //! tokens and cost. Pure; read by `infrastructure::harness::omp`.
 
+use crate::application::time_words::epoch_ms;
 use serde::Deserialize;
 
 use crate::application::usage::{Billing, SessionUsage, Tokens};
@@ -133,9 +134,7 @@ pub fn read_line(line: &str, out: &mut SessionUsage) {
     let Ok(l) = serde_json::from_str::<Line>(line) else {
         return;
     };
-    let at = chrono::DateTime::parse_from_rfc3339(&l.timestamp)
-        .ok()
-        .map(|t| t.timestamp_millis());
+    let at = epoch_ms(&l.timestamp);
     match l.kind.as_str() {
         "session" if !out.sub => out.cwd = l.cwd,
         "title" if !out.sub => out.title = l.title.trim().to_string(),

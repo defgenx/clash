@@ -2320,6 +2320,7 @@ mod tests {
             limit: Some(crate::domain::entities::UsageLimit {
                 message: "resets at 3pm".into(),
                 resets_at: 10,
+                ..Default::default()
             }),
             ..keeper
         };
