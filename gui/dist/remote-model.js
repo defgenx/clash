@@ -771,6 +771,12 @@
     return name ? name.slice(0, 200) : null;
   }
 
+  /// What a typed folder path starts from: `dir`, ready for the next name.
+  function folderPrefix(dir) {
+    const at = String(dir || "").trim().replace(/\/+$/, "");
+    return at ? `${at}/` : "";
+  }
+
   /// The workspace a new session in `cwd` goes to: the one that owns most of
   /// the sessions already there (its index in `workspaces.list`), else null.
   function folderWorkspace(workspaces, sessions, cwd) {
@@ -804,6 +810,7 @@
     convRequest,
     deviceCaps,
     pickedWorkspace,
+    folderPrefix,
     folderWorkspace,
     teamCards,
     teamCostLine,

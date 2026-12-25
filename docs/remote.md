@@ -348,7 +348,8 @@ With actions on, the phone runs sessions as the desktop does:
 - **✕ Remove** stops it and removes it from the list (a second tap).
 - **＋ New** (the top bar's ＋, or the rail's last entry) starts one: a folder (the configured default directory,
   `sessions.default_cwd`, selected first when set, as on the desktop; then the
-  folders your sessions use, or type any folder on that machine), the desktop
+  folders your sessions use, or *Another folder…* to type any folder on that
+  machine, starting from the default directory), the desktop
   **workspace** it is filed in (shown when there are several), a name,
   the agent (Claude Code, OMP or Hermes) and the **model** it starts on, from
   that agent's own list, and the **mode** it starts in where the agent has

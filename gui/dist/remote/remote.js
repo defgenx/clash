@@ -2816,6 +2816,8 @@
   /// A folder of that machine: one its sessions use, or a typed path.
   /// `first`: a folder to offer before the known ones (a preset's project);
   /// `changed` runs whenever the folder does.
+  /// "Another folder…" starts from the default directory, where the next
+  /// folder's name is typed.
   function folderPicker(first, changed = () => {}) {
     const folders = knownFolders();
     if (first && !folders.includes(first)) folders.unshift(first);
@@ -2838,13 +2840,16 @@
     path.value = pick.value;
     path.classList.toggle("hidden", folders.length > 0);
     pick.onchange = () => {
-      path.value = pick.value;
+      path.value = pick.value || folderPrefix(data.defaultCwd || first);
       path.classList.toggle("hidden", !!pick.value);
-      if (!pick.value) path.focus();
+      if (!pick.value) {
+        path.focus();
+        path.setSelectionRange(path.value.length, path.value.length);
+      }
       changed();
     };
     path.oninput = () => changed();
-    return { nodes: [pick, path], value: () => (path.value || pick.value || "").trim() };
+    return { nodes: [pick, path], value: () => (path.value || pick.value || "").trim().replace(/(.)\/+$/, "$1") };
   }
 
   /// Run a form's submit once: the button says it is busy, a second tap

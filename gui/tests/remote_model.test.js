@@ -550,6 +550,14 @@ test("without free typing a device never writes into a turn in progress", () => 
   assert.equal(m.deviceCaps(null, false), null);
 });
 
+test("a typed folder starts from the default directory", () => {
+  assert.equal(m.folderPrefix("/w"), "/w/");
+  assert.equal(m.folderPrefix(" /w/ "), "/w/");
+  assert.equal(m.folderPrefix(""), "", "none set: nothing to start from");
+  const remote = fs.readFileSync(path.join(__dirname, "../dist/remote/remote.js"), "utf8");
+  assert.match(remote, /pick\.value \|\| folderPrefix\(data\.defaultCwd/);
+});
+
 test("notifications are offered only where the page can receive them", () => {
   const base = { here: true, secure: true, worker: true, push: true, ios: true, standalone: true, permission: "default" };
   const server = { enabled: true, subscribed: false, key: "BAAA" };
