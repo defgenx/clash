@@ -1126,14 +1126,18 @@ OMP and Hermes alike. Its pure model is `gui/dist/composer.js`
 section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smoke.test.js`).
 
 - **Field.** It grows with its text. ↵ and ⌘↵ send, ⇧↵ is a new line, and ⌥↵
-  sends the other way (see *Send modes*). The draft and the prompts you sent
+  sends the other way (see *Send modes*). On a touch screen Return is a new
+  line, since its keyboard has no ⇧↵, and the button sends. An ↵ that ends an
+  accent or an IME's word sends nothing. The draft and the prompts you sent
   are kept per session for as long as the app runs, across a rebuilt or
   reopened tab. **↑** on the first line brings back the previous prompts and
   **↓** on the last line walks forward to your draft.
 - **Slash palette.** `/` at the start of the message lists the session's
   commands (`conversation_commands`: built-in, skills, project and user ones),
   best fit first. ↑/↓ choose, Tab or ↵ complete, Esc closes it until you type
-  a new word. A command nobody lists is sent as typed.
+  a new word. A command nobody lists is sent as typed. ↵ pressed
+  while the list (this one or the @ one) is still loading waits for it: it
+  sends only if nothing matches.
 - **@ mentions.** `@` after a space searches the session's folder with the
   Files panel's fuzzy finder (`explorer_find`) and types `@path`.
 - **Attachments.** Dropping files on the tab, pasting them (⌘V of a

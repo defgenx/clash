@@ -184,6 +184,8 @@
     return { items, index: index + 1, stash: state.stash, text: items[index + 1] };
   }
 
+  const keysApi = () => (typeof module !== "undefined" && module.exports ? require("./keys.js") : window);
+
   // ── Keys ───────────────────────────────────────────────────────
 
   /// Whether a key event is `chord`: modifiers then a `KeyboardEvent.code`,
@@ -200,15 +202,18 @@
   /// ctrlKey, altKey, isComposing. `c`: modeChord (the agent's mode keys, ""
   /// while its mode cannot be switched), paletteOpen, paletteHasItems, onFirstLine,
   /// onLastLine, browsing (the history is being walked), canStop (Stop is
-  /// available now), empty (the field holds nothing). One of `none` (the
+  /// available now), empty (the field holds nothing), paletteWaiting (the list
+  /// for the word at the caret is still on its way: Enter waits for it),
+  /// touch (an on-screen keyboard, with no ⇧↵: Return is the new line). One of `none` (the
   /// field's own behaviour: a character, a new line, the caret moving),
   /// `send`, `send-alt`, `stop` (Esc in an empty field while Stop is
-  /// available), `panel-close` (Esc while the terminal holds a panel), `mode`, `palette-next|prev|accept|close`, `history-prev|next`.
+  /// available), `panel-close` (Esc while the terminal holds a panel), `mode`, `palette-next|prev|accept|wait|close`, `history-prev|next`.
   function keyAction(ev, c) {
-    if (ev.isComposing || ev.keyCode === 229) return "none";
+    if (keysApi().composingKey(ev)) return "none";
     if (chordMatches(c.modeChord, ev)) return "mode";
     const k = ev.key;
     const plain = !ev.shiftKey && !ev.metaKey && !ev.ctrlKey && !ev.altKey;
+    if (c.paletteWaiting && plain && k === "Enter") return "palette-wait";
     if (c.paletteOpen) {
       if (k === "ArrowDown" && plain) return "palette-next";
       if (k === "ArrowUp" && plain) return "palette-prev";
@@ -219,7 +224,7 @@
     if (k === "Escape" && plain && c.panelOpen) return "panel-close";
     if (k === "Escape" && plain && escStops(c)) return "stop";
     if (k === "Enter") {
-      if (ev.shiftKey) return "none";
+      if (ev.shiftKey || (c.touch && plain)) return "none";
       return ev.altKey ? "send-alt" : "send";
     }
     if (k === "ArrowUp" && plain && c.onFirstLine) return "history-prev";

@@ -51,6 +51,8 @@ const FUNCTIONS = [
   "convMemory",
   "mountComposer",
   "convGrow",
+  "convTouch",
+  "convPaletteSettle",
   "convIsField",
   "convFieldFocus",
   "convSetText",
@@ -750,6 +752,50 @@ test("Escape closes the palette and it stays closed for that word", async () => 
   await settle();
   await settle();
   assert.equal(rows().length, 0, "typing on does not reopen what was dismissed");
+});
+
+test("Enter pressed before the list arrives never sends the half-typed word", async () => {
+  let answer;
+  const { root, ta, calls } = await open({ replies: { conversation_commands: () => new Promise((r) => (answer = r)) } });
+  type(ta, "/re");
+  await settle();
+  assert.equal(keydown(ta, "Enter"), true);
+  await settle();
+  assert.deepEqual(sends(calls), [], "it waits for the list");
+  answer([{ name: "review", description: "", source: "builtin" }]);
+  await settle();
+  await settle();
+  assert.deepEqual(sends(calls), [], "a match is there to be picked");
+  assert.ok(descendants(root).some((e) => String(e.className || "").startsWith("conv-pal-row")));
+  assert.equal(ta.value, "/re");
+});
+
+test("Enter pressed before the list arrives sends once nothing matches, and only the same words", async () => {
+  for (const [more, sent] of [["", 1], [" and more", 0]]) {
+    let answer;
+    const { ta, calls } = await open({ replies: { explorer_find: () => new Promise((r) => (answer = r)) } });
+    type(ta, "thanks @bob");
+    await settle();
+    keydown(ta, "Enter");
+    ta.value += more;
+    assert.equal(sends(calls).length, 0);
+    answer({ matches: [], capped: false });
+    await settle();
+    await settle();
+    assert.equal(sends(calls).length, sent, more || "unchanged");
+  }
+});
+
+test("on a phone Return is a new line and the button sends", async () => {
+  const { sb, root, ta, calls } = await open();
+  sb.matchMedia = (q) => ({ matches: q === "(pointer: coarse)" });
+  type(ta, "first line");
+  assert.equal(keydown(ta, "Enter"), false, "left to the field");
+  await settle();
+  assert.deepEqual(sends(calls), []);
+  round(root).onclick();
+  await settle();
+  assert.equal(sends(calls).length, 1);
 });
 
 test("an @ searches the session's folder and inserts the path", async () => {

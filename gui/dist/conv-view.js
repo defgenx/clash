@@ -1237,6 +1237,11 @@
       convLiveTick(ctl, Date.now());
     }
 
+    /// Whether the keyboard is an on-screen one.
+    function convTouch() {
+      return typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+    }
+
     /// Whether a node is a text field (a digit typed there is text).
     function convIsField(node) {
       return !!node && (node.tagName === "INPUT" || node.tagName === "TEXTAREA");
@@ -1348,6 +1353,8 @@
         modeChord: convModeChord(ctl),
         paletteOpen: !!pal,
         paletteHasItems: !!(pal && pal.items.length),
+        paletteWaiting: !!ctl.palWaiting || !!(pal && pal.loading),
+        touch: convTouch(),
         onFirstLine: !sel && !ta.value.slice(0, caret).includes("\n"),
         onLastLine: !sel && !ta.value.slice(caret).includes("\n"),
         browsing: ctl.mem.history.index >= 0,
@@ -1375,6 +1382,7 @@
         if (pal.token) ctl.palHidden = `${pal.kind}:${pal.token.from}`;
         return convPaletteSet(ctl, null);
       }
+      if (act === "palette-wait") return void (ctl.palEnter = ta.value);
       if (act === "palette-accept") return convPaletteAccept(ctl, pal.active);
       pal.active = paletteMove(pal.active, pal.items.length, act === "palette-next" ? 1 : -1);
       convPaletteMark(ctl);
@@ -1671,7 +1679,7 @@
       const rows = modeRows(convCaps(ctl).mode, convModeName(ctl));
       if (!rows.length) return busyButton(ctl.stripEls.mode, () => convCycleMode(ctl));
       if (ctl.pal && ctl.pal.kind === "mode") return convPaletteSet(ctl, null);
-      if (!(typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches)) ctl.ta.focus();
+      if (!convTouch()) ctl.ta.focus();
       convPaletteSet(ctl, { kind: "mode", items: rows, active: Math.max(0, rows.findIndex((r) => r.current)) });
     }
 
@@ -1713,7 +1721,7 @@
       if (!sw) return;
       if (ctl.pal && ctl.pal.kind === "model") return convPaletteSet(ctl, null);
       // A phone keeps its keyboard down: the rows are tapped there.
-      if (!(typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches)) ctl.ta.focus();
+      if (!convTouch()) ctl.ta.focus();
       convPaletteSet(ctl, { kind: "model", loading: true, items: [], active: 0 });
       let rows = [];
       try {
@@ -1727,7 +1735,7 @@
         return flashToast(`No model list for this agent: type /${sw.command} and its name`);
       }
       convModelPalette(ctl, rows, "");
-      if (ctl.palFilter && !(typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches)) ctl.palFilter.focus();
+      if (ctl.palFilter && !convTouch()) ctl.palFilter.focus();
     }
 
     /// The model menu: its rows by provider (`modelGroups`), narrowed to
@@ -1818,7 +1826,7 @@
       const sw = convCaps(ctl).effortSwitch;
       if (!sw) return;
       if (ctl.pal && ctl.pal.kind === "effort") return convPaletteSet(ctl, null);
-      if (!(typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches)) ctl.ta.focus();
+      if (!convTouch()) ctl.ta.focus();
       // Only the levels the session's model takes, where its CLI says them.
       const opened = { kind: "effort", loading: true, items: [], active: 0 };
       convPaletteSet(ctl, opened);
@@ -1883,29 +1891,40 @@
         return convPaletteSet(ctl, null);
       }
       const seq = (ctl.palSeq = (ctl.palSeq || 0) + 1);
+      ctl.palEnter = null;
       const keep = ctl.pal && ctl.pal.kind === tok.kind && ctl.pal.token.query === tok.query ? ctl.pal.active : 0;
       if (tok.kind === "slash") {
         if (!ctl.cmds || !ctl.cmds.at) convPaletteSet(ctl, { kind: "slash", token: tok, items: [], active: 0, loading: true });
+        ctl.palWaiting = true;
         const list = await convCommands(ctl);
         if (seq !== ctl.palSeq) return;
         const items = withSaveRow(rankCommands(list, tok.query), tok.query);
-        convPaletteSet(ctl, items.length ? { kind: "slash", token: tok, items, active: Math.min(keep, items.length - 1) } : null);
-        return;
+        return convPaletteSettle(ctl, items.length ? { kind: "slash", token: tok, items, active: Math.min(keep, items.length - 1) } : null);
       }
       const root = ctl.src.cwd && ctl.src.cwd();
       if (!root) return convPaletteSet(ctl, null);
       clearTimeout(ctl.palTimer);
+      ctl.palWaiting = true;
       ctl.palTimer = setTimeout(async () => {
         try {
           const res = await invoke("explorer_find", { root, query: tok.query, limit: MENTION_LIMIT });
           if (seq !== ctl.palSeq) return;
           const items = ((res && res.matches) || []).map((m) => fileRow(m.rel));
-          convPaletteSet(ctl, items.length ? { kind: "mention", token: tok, items, active: Math.min(keep, items.length - 1) } : null);
+          convPaletteSettle(ctl, items.length ? { kind: "mention", token: tok, items, active: Math.min(keep, items.length - 1) } : null);
         } catch (e) {
           dlog(`explorer_find failed: ${e}`);
-          if (seq === ctl.palSeq) convPaletteSet(ctl, null);
+          if (seq === ctl.palSeq) convPaletteSettle(ctl, null);
         }
       }, tok.query ? 90 : 0);
+    }
+
+    /// The list a word was waiting for is here. An Enter pressed meanwhile
+    /// sends when nothing matches; otherwise the list opens to be picked from.
+    function convPaletteSettle(ctl, pal) {
+      const held = ctl.palEnter;
+      ctl.palEnter = null;
+      convPaletteSet(ctl, pal);
+      if (!pal && held != null && held === ctl.ta.value) convSendClick(ctl, false);
     }
 
     /// Show `pal` (`{ kind, token, items, active }`) or hide the palette.
@@ -1916,6 +1935,7 @@
         clearTimeout(ctl.palTimer);
       }
       ctl.pal = pal;
+      ctl.palWaiting = false;
       const box = ctl.palette;
       box.classList.toggle("hidden", !pal);
       if (!pal) {
@@ -2314,7 +2334,7 @@
         send.disabled = !input.value.trim();
       };
       input.onkeydown = (e) => {
-        if (e.key !== "Enter" || e.isComposing) return;
+        if (e.key !== "Enter" || composingKey(e)) return;
         e.preventDefault();
         e.stopPropagation();
         go();

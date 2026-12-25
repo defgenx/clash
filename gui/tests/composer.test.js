@@ -141,6 +141,11 @@ test("Enter sends, shift-Enter is a new line, command-Enter sends too, option-En
   assert.equal(c.keyAction(key("Enter", { ctrlKey: true }), ctx()), "send");
   assert.equal(c.keyAction(key("Enter", { altKey: true }), ctx()), "send-alt");
   assert.equal(c.keyAction(key("Enter", { isComposing: true }), ctx()), "none", "an IME's Enter is not a send");
+  assert.equal(c.keyAction(key("Enter", { keyCode: 229 }), ctx()), "none", "nor is the one WebKit sends after it");
+  assert.equal(c.keyAction(key("Enter"), ctx({ touch: true })), "none", "Return on a phone is a new line");
+  assert.equal(c.keyAction(key("Enter", { metaKey: true }), ctx({ touch: true })), "send");
+  assert.equal(c.keyAction(key("Enter"), ctx({ touch: true, paletteOpen: true, paletteHasItems: true })), "palette-accept");
+  assert.equal(c.keyAction(key("Enter"), ctx({ paletteOpen: true, paletteHasItems: true, paletteWaiting: true })), "palette-wait", "the rows shown are the last word's");
 });
 
 test("an open palette takes the arrows, Tab and Enter, and Escape closes it", () => {

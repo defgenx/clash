@@ -16,7 +16,14 @@
     return e.key === "/" || (e.shiftKey && e.key === ":");
   }
 
-  const api = { keyDigit, slashKey };
+  /// Whether a key belongs to a composition (an accent, an IME, a suggestion):
+  /// its Enter picks a word and sends nothing. WebKit ends the composition
+  /// before that Enter, which only its keyCode 229 still tells apart.
+  function composingKey(e) {
+    return !!(e && (e.isComposing || e.keyCode === 229));
+  }
+
+  const api = { keyDigit, slashKey, composingKey };
 
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(window, api);

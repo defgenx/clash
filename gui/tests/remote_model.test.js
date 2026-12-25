@@ -340,7 +340,7 @@ test("the session view keeps its buttons in step, and types through its own inpu
   assert.match(submit, /sessionPath\("followup", id\)/);
   assert.match(submit, /\{ key: "enter" \}/, "an empty composer presses Enter");
   // Enter sends — but never mid-composition (an IME, a dictation).
-  assert.match(page, /e\.key === "Enter" && !e\.shiftKey && !e\.isComposing/);
+  assert.match(page, /e\.key === "Enter" && !e\.shiftKey && !composingKey\(e\)/);
   // Keys and Send keep the composer's focus, so the keyboard stays up.
   assert.match(page, /const send = keepFocus\(/);
   // A tap on the screen types into it, focused inside the tap (iOS raises

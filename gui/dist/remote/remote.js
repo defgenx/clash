@@ -1716,7 +1716,7 @@
     };
     // Enter sends, as at Claude Code's own prompt; Shift+Enter is a new line.
     ta.onkeydown = (e) => {
-      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      if (e.key === "Enter" && !e.shiftKey && !composingKey(e)) {
         e.preventDefault();
         submitMessage();
       }

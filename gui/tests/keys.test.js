@@ -35,3 +35,10 @@ test("no handler reads a digit from the typed character, and both pages load the
   for (const page of ["index.html", "remote/index.html"])
     assert.match(fs.readFileSync(path.join(dist, page), "utf8"), /<script src="keys\.js"><\/script>/, page);
 });
+
+test("a key of a composition is told apart, WebKit's late Enter included", () => {
+  assert.equal(K.composingKey({ key: "Enter", isComposing: true }), true);
+  assert.equal(K.composingKey({ key: "Enter", isComposing: false, keyCode: 229 }), true);
+  assert.equal(K.composingKey({ key: "Enter", keyCode: 13 }), false);
+  assert.equal(K.composingKey(null), false);
+});
