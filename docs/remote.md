@@ -203,8 +203,12 @@ the right inset and the home indicator.
 The page fills the screen, and with the phone keyboard up it is exactly the
 part of `window.visualViewport` above the keyboard, so the composer sits on
 the keyboard and nothing is pushed off screen. Only the keyboard (a focused
-field and a viewport over 120 px shorter) sizes it: iOS can report a
-shorter viewport with the keyboard down, which would leave a band empty. Safe areas are padded, targets
+field and a viewport over 120 px shorter, `keyboardFrame`) sizes it: iOS can
+report a shorter viewport with the keyboard down, which would leave a band
+empty. It is read on every viewport change and again when a field takes the
+focus, since the keyboard can be up first; a zoomed page is measured as if it
+were not. In a conversation a long message scrolls in its field and a long
+question in its card, so the composer always fits. Safe areas are padded, targets
 are at least 44 px, and `prefers-reduced-motion` turns the transitions off.
 A poll never moves what you are touching: a repaint waits while a finger is
 down or a list still glides, and each part of a view is rebuilt only when

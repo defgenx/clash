@@ -335,6 +335,18 @@
   /* The composer is the screen's foot here: it clears the home indicator. */
   body.r-session .r-conv .conv-dock { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
   body.r-keyboard .r-conv .conv-dock { padding-bottom: 8px; }
+  /* Its share of the part above the keyboard, not of the screen: a long
+     message scrolls in the field instead of pushing it under the keyboard. */
+  body.r-keyboard .r-conv textarea.conv-input { max-height: calc(var(--r-vv-h) * 0.4); }
+  /* A question taller than the room above the composer scrolls in its card. */
+  .r-conv .conv-body { grid-template-rows: minmax(0, 1fr) fit-content(88%); }
+  .r-conv .conv-dock, .r-conv .conv-dock-in { display: flex; flex-direction: column; min-height: 0; }
+  .r-conv .conv-dock-in > * { flex: none; }
+  .r-conv .conv-dock-in > .conv-question { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .r-conv .conv-choice-input { scroll-margin-block: 24px; }
+  /* Over the rail, whose buttons keep their size in a short thread. */
+  .r-conv .conv-dock { z-index: 1; }
+  body.r-keyboard .r-conv .conv-question:not(.hidden) ~ .conv-compose textarea.conv-input { max-height: 72px; }
   /* Installed, the page is the app: a long press on its controls is a press. */
   body.r-installed button, body.r-installed .r-tab { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
   @media (pointer: coarse) { .r-conv .conv-keys { display: none; } .r-conv button.conv-pal-row { padding: 10px; } .r-conv .conv-pal-edit { width: 36px; height: 36px; } .r-conv .conv-prompt-form input, .r-conv .conv-prompt-form textarea { font-size: 16px; } .r-conv .conv-prompt-foot .act-btn, .r-conv .conv-limit .act-btn, .r-conv .conv-panel-bar .act-btn { min-height: 38px; } }

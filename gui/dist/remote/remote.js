@@ -5073,42 +5073,46 @@
 
   // The phone keyboard: the app is the visible viewport (index.html #r-app),
   // so with the keyboard up the dock and composer sit on it and the tab bar
-  // steps aside. `innerHeight` is not used — iOS and Android disagree on
-  // whether it shrinks with the keyboard.
+  // steps aside. The full height is the tallest seen: iOS and Android disagree
+  // on whether the layout shrinks with the keyboard.
+  const KEYBOARD_SETTLE_MS = 500; // its slide is over
   let vvTallest = 0;
   let vvWidth = 0;
   function trackKeyboard() {
     const vv = window.visualViewport;
     if (!vv) return;
-    if (Math.round(vv.width) !== vvWidth) {
-      vvWidth = Math.round(vv.width); // rotated: a new tallest
+    const page = document.documentElement;
+    if (page.clientWidth !== vvWidth) {
+      vvWidth = page.clientWidth; // rotated: a new tallest
       vvTallest = 0;
     }
-    vvTallest = Math.max(vvTallest, vv.height);
-    const root = document.documentElement.style;
-    // Only the keyboard sizes the app. A pinch-zoom shrinks the visual
-    // viewport too, and iOS can report a stale, shorter one with the keyboard
-    // down: sized by it, the app left a band of the screen empty.
-    const zoomed = vv.scale >= 1.05;
-    const field = document.activeElement && document.activeElement.matches("input, textarea, [contenteditable]");
-    const open = !zoomed && !!field && vvTallest - vv.height > 120;
-    if (open) {
-      root.setProperty("--r-vv-bottom", `${Math.round(vv.offsetTop + vv.height)}px`);
-      root.setProperty("--r-vv-top", `${Math.round(vv.offsetTop)}px`);
-      root.setProperty("--r-vv-h", `${Math.round(vv.height)}px`);
-    } else {
-      root.removeProperty("--r-vv-bottom");
-      root.removeProperty("--r-vv-top");
-      root.removeProperty("--r-vv-h");
+    vvTallest = Math.max(vvTallest, visibleHeight(vv), page.clientHeight);
+    const typing = !!document.activeElement && document.activeElement.matches("input, textarea, [contenteditable]");
+    const frame = keyboardFrame(vv, vvTallest, typing);
+    const sizes = { "--r-vv-top": frame && frame.top, "--r-vv-h": frame && frame.height, "--r-vv-bottom": frame && frame.bottom };
+    for (const [name, px] of Object.entries(sizes)) {
+      if (frame) page.style.setProperty(name, `${px}px`);
+      else page.style.removeProperty(name);
     }
     const was = document.body.classList.contains("r-keyboard");
-    document.body.classList.toggle("r-keyboard", open);
+    document.body.classList.toggle("r-keyboard", !!frame);
     measureBottom();
-    if (was !== open) requestAnimationFrame(keepLatestInView);
+    if (was === !!frame) return;
+    requestAnimationFrame(() => {
+      keepLatestInView();
+      // The question card shrinks with the page: its own field stays in sight.
+      if (frame && document.activeElement) document.activeElement.scrollIntoView({ block: "nearest" });
+    });
   }
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", trackKeyboard);
     window.visualViewport.addEventListener("scroll", trackKeyboard);
+    // The keyboard can be up before the field has the focus, and no resize
+    // follows. Not on focusout: a page that grew under a press would miss it.
+    document.addEventListener("focusin", () => {
+      trackKeyboard();
+      setTimeout(trackKeyboard, KEYBOARD_SETTLE_MS);
+    });
     trackKeyboard(); // the keyboard-down height, before any keyboard
   }
   window.addEventListener("resize", () => {

@@ -653,6 +653,23 @@ test("the terminal is never drawn or measured while hidden, and shown again it i
   assert.equal(page.split('sessionPath("fit"').length - 1, 1, "every size goes through sendFit");
 });
 
+test("the page is the part above the keyboard, whatever the zoom", () => {
+  const vv = (height, more) => ({ height, offsetTop: 0, scale: 1, ...more });
+  assert.deepEqual(m.keyboardFrame(vv(508), 844, true), { top: 0, height: 508, bottom: 508 });
+  assert.deepEqual(m.keyboardFrame(vv(508, { offsetTop: 60.4 }), 844, true), { top: 60, height: 508, bottom: 568 });
+  // Zoomed, the viewport shrinks: 470 at 1.08 is the same 508 above the keyboard.
+  assert.deepEqual(m.keyboardFrame(vv(470, { scale: 1.08, offsetTop: 40 }), 844, true), { top: 0, height: 508, bottom: 508 });
+  // A zoom alone, a short viewport with no field focused, a browser bar: no keyboard.
+  assert.equal(m.keyboardFrame(vv(422, { scale: 2 }), 844, true), null);
+  assert.equal(m.keyboardFrame(vv(508), 844, false), null);
+  assert.equal(m.keyboardFrame(vv(760), 844, true), null);
+});
+
+test("the keyboard is read again when a field takes the focus", () => {
+  const js = fs.readFileSync(path.join(__dirname, "..", "dist", "remote", "remote.js"), "utf8");
+  assert.match(js, /addEventListener\("focusin", \(\) => \{\s*trackKeyboard\(\);/);
+});
+
 test("every script the phone page loads compiles", () => {
   // A redeclared name or a stray brace is a blank phone, with no log to say why.
   const dist = path.join(__dirname, "..", "dist");

@@ -757,6 +757,22 @@
     return route ? route(args || {}) : null;
   }
 
+  /// Where the page sits with the phone keyboard up: `{ top, height, bottom }`
+  /// in layout pixels, or null with it down. `vv` is `window.visualViewport`,
+  /// `full` the height without a keyboard, `typing` whether a field has the
+  /// focus: iOS can report a stale, shorter viewport with the keyboard down.
+  /// A zoom shrinks `vv` too, so its height is read back at scale 1, and the
+  /// zoomed page stays at the top for the finger to pan over.
+  const KEYBOARD_MIN = 120;
+  const visibleHeight = (vv) => vv.height * (vv.scale || 1);
+  function keyboardFrame(vv, full, typing) {
+    const height = visibleHeight(vv);
+    if (!typing || full - height <= KEYBOARD_MIN) return null;
+    const zoomed = (vv.scale || 1) >= 1.01;
+    const top = zoomed ? 0 : Math.round(vv.offsetTop);
+    return { top, height: Math.round(height), bottom: top + Math.round(height) };
+  }
+
   // A bottom sheet dragged down: past a third of its height, or flicked, it
   // closes; otherwise it springs back.
   const SHEET_FLICK = 0.5; // px per ms
@@ -873,6 +889,8 @@
     appView,
     sheetDragCloses,
     leftToSend,
+    keyboardFrame,
+    visibleHeight,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(window, api);
