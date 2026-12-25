@@ -13,10 +13,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN rustup component add clippy rustfmt
 DOCKERFILE
 
+# Kept between runs, so without what only grows it: incremental state, debug info.
 docker volume create clash-linux-check-target >/dev/null
 docker run --rm \
   -v "$PWD":/src:ro \
   -v clash-linux-check-target:/target -e CARGO_TARGET_DIR=/target \
+  -e CARGO_INCREMENTAL=0 -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_PROFILE_TEST_DEBUG=0 \
   clash-linux-check bash -euo pipefail -c '
     # The checkout without its build output, which can be larger than the disk.
     mkdir -p /w && tar -C /src --exclude=./target -cf - . | tar -C /w -xf - && cd /w
