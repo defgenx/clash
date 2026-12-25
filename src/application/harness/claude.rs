@@ -385,8 +385,9 @@ impl AgentConsole for Claude {
         "Claude Code"
     }
 
-    fn panel_rule(&self) -> Option<char> {
-        Some('▔')
+    /// The input box's own since 2.1.358; `▔` in older versions.
+    fn panel_rules(&self) -> &'static [char] {
+        &['▔', '─']
     }
 
     fn builtins(&self) -> &'static [(&'static str, &'static str)] {

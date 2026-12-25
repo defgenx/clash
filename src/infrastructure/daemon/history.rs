@@ -73,6 +73,17 @@ pub fn scrollback(history: &[u8], rows: u16, cols: u16, want: usize) -> Scrollba
     }
 }
 
+/// The text of the `rows` rows that `ansi` draws, one entry per row.
+pub fn text(ansi: &[u8], rows: usize, cols: u16) -> Vec<String> {
+    let height = u16::try_from(rows).unwrap_or(u16::MAX);
+    if height == 0 {
+        return Vec::new();
+    }
+    let mut parser = vt100::Parser::new(height, cols.max(1), 0);
+    parser.process(ansi);
+    parser.screen().rows(0, u16::MAX).collect()
+}
+
 /// Rows in the parser's scrollback (the view goes back to the screen).
 fn scrollback_len(parser: &mut vt100::Parser) -> usize {
     parser.set_scrollback(usize::MAX);
@@ -113,13 +124,10 @@ fn pieces(bytes: &[u8], max: usize) -> Vec<&[u8]> {
 mod tests {
     use super::*;
 
-    /// The text `ansi` draws, one entry per row.
+    /// The rows `sb` draws, without their trailing spaces.
     fn text(sb: &Scrollback, cols: u16) -> Vec<String> {
-        let mut p = vt100::Parser::new(sb.rows.max(1) as u16, cols, 0);
-        p.process(&sb.ansi);
-        p.screen()
-            .contents()
-            .split('\n')
+        super::text(&sb.ansi, sb.rows, cols)
+            .iter()
             .map(|l| l.trim_end().to_string())
             .collect()
     }

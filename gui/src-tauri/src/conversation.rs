@@ -63,6 +63,25 @@ async fn live_prompt(
     Ok(screen_prompt(&lines, &console(agent).dialog()))
 }
 
+/// The panel a session's terminal holds in place of its input box, `lines`
+/// being its screen; empty when none, or when a question is on screen. One
+/// taller than the screen is read from the scrollback too.
+async fn panel_on(session: &Session, lines: &[String]) -> Result<Vec<String>, String> {
+    let console = console(session.agent);
+    let rules = console.panel_rules();
+    if screen_prompt(lines, &console.dialog()).is_some() {
+        return Ok(Vec::new());
+    }
+    if !input::panel_starts_above(lines, rules) {
+        return Ok(input::screen_panel(lines, rules));
+    }
+    let above = crate::session_history(session.id.clone(), input::PANEL_ROWS_ABOVE).await?;
+    Ok(input::screen_panel(
+        &[above.lines(), lines.to_vec()].concat(),
+        rules,
+    ))
+}
+
 /// Send `text` to a session: pasted now (`sent`), queued for when it is idle
 /// (`queued`), or queued after starting a stashed session (`started`).
 /// `when` is `auto` or `now`. A refusal's text leads with a machine prefix:
@@ -185,7 +204,7 @@ pub(crate) struct ConversationScreen {
     /// records (`panelLines` in composer.js).
     lines: Vec<String>,
     /// The panel the screen holds in place of the input box, if any
-    /// (`conversation_input::screen_panel`).
+    /// (`panel_on`).
     panel: Vec<String>,
 }
 
@@ -208,13 +227,14 @@ pub(crate) async fn screen(
     let (session, _, _) = listed(state, &session_id)?;
     input::on_pty(&session).map_err(|r| r.message())?;
     let (lines, _, hash) = crate::watch_screen(session_id, None, 0).await?;
+    let panel = panel_on(&session, &lines).await?;
     let console = console(session.agent);
     Ok(ConversationScreen {
         prompt: screen_prompt(&lines, &console.dialog()),
         mode: console.mode_on_screen(&lines),
         hash,
-        lines: clash::application::conversation_input::screen_text(&lines),
-        panel: clash::application::conversation_input::screen_panel(&lines, console.panel_rule()),
+        lines: input::screen_text(&lines),
+        panel,
     })
 }
 

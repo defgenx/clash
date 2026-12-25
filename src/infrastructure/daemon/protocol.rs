@@ -177,6 +177,14 @@ pub struct HistoryView {
     pub cols: u16,
 }
 
+impl HistoryView {
+    /// The rows as plain text.
+    pub fn lines(&self) -> Vec<String> {
+        let ansi = decode_data(&self.ansi).unwrap_or_default();
+        super::history::text(&ansi, self.rows, self.cols)
+    }
+}
+
 pub use crate::domain::entities::SessionInfo;
 
 // ── Helpers ──────────────────────────────────────────────────────

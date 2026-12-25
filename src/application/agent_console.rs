@@ -155,7 +155,7 @@ pub struct Capabilities {
     pub stop_guard_ms: Option<u64>,
     /// The `source`s its `/` menu can hold.
     pub command_sources: Vec<&'static str>,
-    /// Its panels are read off the screen by their rule (`panel_rule`).
+    /// Its panels are read off the screen by their rule (`panel_rules`).
     pub screen_panels: bool,
 }
 
@@ -191,11 +191,11 @@ pub trait AgentConsole: Sync {
         &['❯']
     }
 
-    /// The character of the full-width rule the agent draws above a panel
+    /// The characters of the full-width rule the agent draws above a panel
     /// that takes the place of its input box (settings, usage, a picker), for
-    /// `conversation_input::screen_panel`. `None` where no such rule exists.
-    fn panel_rule(&self) -> Option<char> {
-        None
+    /// `conversation_input::screen_panel`. Empty where no such rule exists.
+    fn panel_rules(&self) -> &'static [char] {
+        &[]
     }
 
     /// How the agent draws its dialogs, for `remote::screen_prompt`.
@@ -275,7 +275,7 @@ pub trait AgentConsole: Sync {
             stop_key: self.stop_key(),
             stop_guard_ms: self.stop_guard_ms(),
             command_sources,
-            screen_panels: self.panel_rule().is_some(),
+            screen_panels: !self.panel_rules().is_empty(),
         }
     }
 }

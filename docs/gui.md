@@ -1496,12 +1496,17 @@ inside the text cannot end the paste.
     count a command as a run. It survives a restart, like every turn.
   - *The screen.* A panel the CLI draws on the terminal and writes nowhere
     (`/usage`, `/status`, `/config`, `/mcp`, `/help`) is read off the screen,
-    one of two ways, chosen by the console (`AgentConsole::panel_rule`, told
+    one of two ways, chosen by the console (`AgentConsole::panel_rules`, told
     to the view as `caps.screenPanels`):
     - *By its rule* (Claude Code). Every panel that takes the place of the
-      input box stands under a full-width `▔` rule, so `conversation_screen`
-      answers `panel`: the lines under the last such rule
-      (`conversation_input::screen_panel`), empty when there is none. The
+      input box stands under a full-width rule: the `─` its input box is
+      drawn with (2.1.358), `▔` in older versions. `conversation_screen` answers
+      `panel`: the lines under it (`conversation_input::screen_panel`), empty
+      when there is none. A `─` starts a panel only when it is not the input
+      box's lower rule and the last lines say Esc leaves (`esc to close`). A
+      panel taller than the terminal has its rule in the scrollback: when the
+      screen says Esc leaves and shows no rule, the 200 rows above it are read
+      too (`panel_on` in `conversation.rs`). The
       view reads the screen every two seconds while the session runs (every
       second while a panel shows, and a few times right after a built-in is
       sent), and `panelsFollow` keeps one card for it: named after the

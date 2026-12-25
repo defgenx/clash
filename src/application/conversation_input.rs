@@ -460,16 +460,12 @@ pub fn screen_text(lines: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// The panel a screen holds in place of the input box: the lines under its
-/// last full-width `rule`, without the blank ones around them. Empty when
-/// the screen has no such rule.
-pub fn screen_panel(lines: &[String], rule: Option<char>) -> Vec<String> {
-    let Some(rule) = rule else { return Vec::new() };
-    let is_rule = |l: &String| {
-        let t = l.trim();
-        t.chars().count() >= PANEL_RULE_MIN && t.chars().all(|c| c == rule)
-    };
-    let Some(at) = lines.iter().rposition(is_rule) else {
+/// The panel a screen holds in place of the input box: the lines under the
+/// full-width rule (one of `rules`) it starts with, without the blank ones
+/// around them. Empty when there is none. `lines` may lead with scrollback,
+/// for a panel taller than the screen ([`panel_starts_above`]).
+pub fn screen_panel(lines: &[String], rules: &[char]) -> Vec<String> {
+    let Some(at) = panel_rule_at(lines, rules) else {
         return Vec::new();
     };
     let body = screen_text(&lines[at + 1..]);
@@ -481,6 +477,76 @@ pub fn screen_panel(lines: &[String], rule: Option<char>) -> Vec<String> {
     }
 }
 
+/// Whether the screen shows only the end of a panel: it says how to leave
+/// one, and no rule is in sight.
+pub fn panel_starts_above(lines: &[String], rules: &[char]) -> bool {
+    !rules.is_empty()
+        && !lines
+            .iter()
+            .any(|l| is_rule_of(l, rules) || is_rule_of(l, INPUT_RULES))
+        && says_esc_leaves(lines)
+}
+
+/// Where the last panel's rule is. A rule the input box is drawn with too
+/// starts a panel only when it does not close that box, and when the text
+/// under it says Esc leaves.
+fn panel_rule_at(lines: &[String], rules: &[char]) -> Option<usize> {
+    let at = lines
+        .iter()
+        .rposition(|l| is_rule_of(l, rules) || is_rule_of(l, INPUT_RULES))?;
+    if !is_rule_of(&lines[at], INPUT_RULES) {
+        return Some(at);
+    }
+    let shared = is_rule_of(&lines[at], rules);
+    (shared && !closes_input_box(lines, at) && says_esc_leaves(&lines[at + 1..])).then_some(at)
+}
+
+/// A line that is nothing but a full-width rule of one of `chars`.
+fn is_rule_of(line: &str, chars: &[char]) -> bool {
+    let t = line.trim();
+    t.chars().count() >= PANEL_RULE_MIN && t.chars().all(|c| chars.contains(&c))
+}
+
+/// Whether the rule at `at` is an input box's lower one: the nearest rule
+/// above it, which may carry a label, has the prompt right under it.
+fn closes_input_box(lines: &[String], at: usize) -> bool {
+    let edge = |l: &String| {
+        let t = l.trim();
+        t.chars()
+            .take(2)
+            .filter(|c| INPUT_RULES.contains(c))
+            .count()
+            == 2
+            && t.ends_with(INPUT_RULES)
+    };
+    let top = lines[..at].iter().rposition(edge);
+    top.is_some_and(|top| lines[top + 1].starts_with(INPUT_PROMPTS))
+}
+
+/// Whether the last lines say Esc leaves what is shown (`esc to close`), the
+/// words possibly wrapped. `esc to interrupt` is a turn at work.
+fn says_esc_leaves(lines: &[String]) -> bool {
+    let shown: Vec<&str> = lines
+        .iter()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect();
+    let foot = shown[shown.len().saturating_sub(PANEL_FOOT_LINES)..]
+        .join(" ")
+        .to_lowercase();
+    foot.split("esc to ")
+        .skip(1)
+        .any(|what| !what.starts_with("interrupt"))
+}
+
+/// How far above the screen a panel is looked for, in rows.
+pub const PANEL_ROWS_ABOVE: usize = SCREEN_TEXT_LINES;
+/// The rules an input box is drawn between, and what its first line starts
+/// with (`!`: a shell command).
+const INPUT_RULES: &[char] = &['─', '━'];
+const INPUT_PROMPTS: &[char] = &['❯', '!'];
+/// Lines at a panel's end that may say how to leave it.
+const PANEL_FOOT_LINES: usize = 4;
 const PANEL_RULE_MIN: usize = 20;
 const SCREEN_TEXT_LINES: usize = 200;
 const SCREEN_TEXT_COLS: usize = 400;
@@ -1046,7 +1112,7 @@ mod tests {
         .map(|l| l.to_string())
         .collect();
         assert_eq!(
-            screen_panel(&screen, Some('▔')),
+            screen_panel(&screen, &['▔']),
             [
                 "  Settings  Status   Config   Usage   Stats",
                 "",
@@ -1057,9 +1123,75 @@ mod tests {
         // The input box's rule is another character; a short run is no rule.
         let idle: Vec<String> =
             ["─".repeat(60), "❯ ".into(), "─".repeat(60), "▔▔▔ x".into()].to_vec();
-        assert!(screen_panel(&idle, Some('▔')).is_empty());
-        assert!(screen_panel(&screen, None).is_empty());
-        assert!(screen_panel(&[rule], Some('▔')).is_empty());
+        assert!(screen_panel(&idle, &['▔']).is_empty());
+        assert!(screen_panel(&screen, &[]).is_empty());
+        assert!(screen_panel(&[rule], &['▔']).is_empty());
+    }
+
+    #[test]
+    fn a_panel_under_the_input_boxs_own_rule_is_told_from_the_box() {
+        let own = |lines: &[&str]| lines.iter().map(|l| l.to_string()).collect::<Vec<_>>();
+        let rules = &['▔', '─'];
+        let rule = "─".repeat(60);
+        let label = format!("{} my-name ──", "─".repeat(48));
+        let open = own(&[
+            "❯ /config",
+            &rule,
+            "  Settings",
+            "  ❯ Theme",
+            "  esc to go back",
+        ]);
+        assert_eq!(
+            screen_panel(&open, rules),
+            ["  Settings", "  ❯ Theme", "  esc to go back"]
+        );
+        // The input box, whatever is in it, over it or under it.
+        for (top, typed) in [(&rule, "❯ "), (&label, "❯ a"), (&rule, "! ls")] {
+            let idle = own(&[
+                "● Done",
+                top,
+                typed,
+                "  more",
+                &rule,
+                "  press esc to close it",
+            ]);
+            assert!(screen_panel(&idle, rules).is_empty(), "{typed}");
+        }
+        // Another full-screen view, and a turn at work, say nothing of leaving.
+        for foot in [
+            "  Showing detailed transcript",
+            "  auto mode · esc to interrupt",
+        ] {
+            assert!(screen_panel(&own(&["text", &rule, foot]), rules).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_panel_taller_than_the_screen_is_read_from_its_rule_above() {
+        let own = |lines: &[&str]| lines.iter().map(|l| l.to_string()).collect::<Vec<_>>();
+        let rules = &['▔', '─'];
+        let rule = "─".repeat(60);
+        let above = own(&["❯ /usage", &rule, "  Usage", "  Current session"]);
+        let screen = own(&["  8% used", "", "  f to fix · esc to", "  close", ""]);
+        assert!(panel_starts_above(&screen, rules));
+        assert_eq!(
+            screen_panel(&[above.clone(), screen.clone()].concat(), rules),
+            [
+                "  Usage",
+                "  Current session",
+                "  8% used",
+                "",
+                "  f to fix · esc to",
+                "  close"
+            ]
+        );
+        // Closed: its first lines stay above, the input box is back.
+        let idle = own(&["❯ /usage", &rule, "❯ ", &rule, "  auto mode on"]);
+        assert!(!panel_starts_above(&idle, rules));
+        assert!(screen_panel(&[above, idle].concat(), rules).is_empty());
+        // Nothing to look for above.
+        assert!(!panel_starts_above(&own(&["  some text", ""]), rules));
+        assert!(!panel_starts_above(&screen, &[]));
     }
 
     #[test]
