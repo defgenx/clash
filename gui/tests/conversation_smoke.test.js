@@ -51,7 +51,6 @@ const FUNCTIONS = [
   "convMemory",
   "mountComposer",
   "convGrow",
-  "convTouch",
   "convPaletteSettle",
   "convIsField",
   "convFieldFocus",
@@ -786,9 +785,25 @@ test("Enter pressed before the list arrives sends once nothing matches, and only
   }
 });
 
+test("what is typed while a message goes out is kept, sent or refused", async () => {
+  for (const refused of [false, true]) {
+    let answer;
+    const { ta } = await open({ replies: { conversation_send: () => new Promise((ok, no) => (answer = () => (refused ? no("busy: later") : ok({ outcome: "sent", queued: 0 })))) } });
+    type(ta, "first");
+    keydown(ta, "Enter");
+    await settle();
+    assert.equal(ta.readOnly, false, "the field is free");
+    type(ta, "second");
+    answer();
+    await settle();
+    await settle();
+    assert.equal(ta.value, refused ? "first\nsecond" : "second");
+  }
+});
+
 test("on a phone Return is a new line and the button sends", async () => {
   const { sb, root, ta, calls } = await open();
-  sb.matchMedia = (q) => ({ matches: q === "(pointer: coarse)" });
+  sb.touchKeyboard = () => true;
   type(ta, "first line");
   assert.equal(keydown(ta, "Enter"), false, "left to the field");
   await settle();

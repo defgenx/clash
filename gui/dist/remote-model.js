@@ -548,6 +548,12 @@
     return out;
   }
 
+  /// What the message box keeps once `sent` has gone: what was typed after
+  /// it meanwhile, or everything when the box was edited since.
+  function leftToSend(box, sent) {
+    return box.startsWith(sent) ? box.slice(sent.length) : box;
+  }
+
   /// What a row of dock buttons (keys, or a prompt's choices) looks like.
   /// The phone rebuilds a row only when this changes: a screen update every
   /// 150 ms would otherwise replace the button under a finger mid-tap, and
@@ -866,6 +872,7 @@
     tabFromHash,
     appView,
     sheetDragCloses,
+    leftToSend,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else Object.assign(window, api);

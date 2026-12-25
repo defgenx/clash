@@ -1128,7 +1128,8 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
 - **Field.** It grows with its text. ↵ and ⌘↵ send, ⇧↵ is a new line, and ⌥↵
   sends the other way (see *Send modes*). On a touch screen Return is a new
   line, since its keyboard has no ⇧↵, and the button sends. An ↵ that ends an
-  accent or an IME's word sends nothing. The draft and the prompts you sent
+  accent or an IME's word sends nothing. The field is free as soon as a
+  message leaves it: what you type meanwhile is the next one. The draft and the prompts you sent
   are kept per session for as long as the app runs, across a rebuilt or
   reopened tab. **↑** on the first line brings back the previous prompts and
   **↓** on the last line walks forward to your draft.

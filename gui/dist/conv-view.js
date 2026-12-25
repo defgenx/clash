@@ -1237,11 +1237,6 @@
       convLiveTick(ctl, Date.now());
     }
 
-    /// Whether the keyboard is an on-screen one.
-    function convTouch() {
-      return typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
-    }
-
     /// Whether a node is a text field (a digit typed there is text).
     function convIsField(node) {
       return !!node && (node.tagName === "INPUT" || node.tagName === "TEXTAREA");
@@ -1306,7 +1301,7 @@
       }
       ctl.ta.disabled = !mode.canType;
       ctl.attachBtn.disabled = !mode.canType;
-      ctl.ta.readOnly = !!ctl.sending;
+      ctl.ta.readOnly = !!ctl.sending && !ctl.sentAway;
       // Names the agent: on a phone the field is where it is said.
       const who = caps && caps.label ? caps.label : "the session";
       ctl.ta.placeholder = mode.canType ? (mode.state === "asleep" ? `Message ${who}: it wakes up to read it…` : `Message ${who}…`) : "";
@@ -1354,7 +1349,7 @@
         paletteOpen: !!pal,
         paletteHasItems: !!(pal && pal.items.length),
         paletteWaiting: !!ctl.palWaiting || !!(pal && pal.loading),
-        touch: convTouch(),
+        touch: touchKeyboard(),
         onFirstLine: !sel && !ta.value.slice(0, caret).includes("\n"),
         onLastLine: !sel && !ta.value.slice(caret).includes("\n"),
         browsing: ctl.mem.history.index >= 0,
@@ -1423,11 +1418,13 @@
       if (!text.trim() || !ctl.mode.canSend || ctl.sending) return;
       const sid = ctl.src.sessionId;
       ctl.sending = true;
-      convComposerSync(ctl);
       // The message leaves the field and shows as sending at once; a refusal
       // puts it back. Waiting on the round trip read as a slow composer.
       const slash = /^\s*\//.test(text);
       const shown = !slash ? pendingAdd(ctl.mem.pending, text, Date.now(), files.length ? typed : null) : null;
+      // The field is free at once: what is typed meanwhile is the next message.
+      ctl.sentAway = !!shown;
+      convComposerSync(ctl);
       if (shown) {
         ctl.mem.pending = shown;
         ctl.ta.value = "";
@@ -1448,8 +1445,8 @@
         ctl.sentAt = Date.now();
         // ↑ recalls the words, not the paths of files that are no longer attached.
         ctl.mem.history = { items: pushHistory(ctl.mem.history.items, typed), index: -1, stash: "" };
-        ctl.mem.draft = "";
-        if (ctl.ta.value === text || !shown) ctl.ta.value = "";
+        if (!shown) ctl.ta.value = "";
+        ctl.mem.draft = ctl.ta.value;
         convDetachSent(ctl, files);
         // A view of this session mounted meanwhile shows the draft just sent.
         ctl.mem.sends = (ctl.mem.sends || 0) + 1;
@@ -1472,10 +1469,8 @@
         // Not sent: the bubble goes and the words come back to the field.
         if (mine) {
           ctl.mem.pending = ctl.mem.pending.filter((p) => p !== mine);
-          if (!ctl.ta.value) {
-            ctl.ta.value = typed;
-            ctl.mem.draft = typed;
-          }
+          ctl.ta.value = [typed, ctl.ta.value].filter(Boolean).join("\n");
+          ctl.mem.draft = ctl.ta.value;
           convTailPaint(ctl);
         }
         const r = refusal(e);
@@ -1679,7 +1674,7 @@
       const rows = modeRows(convCaps(ctl).mode, convModeName(ctl));
       if (!rows.length) return busyButton(ctl.stripEls.mode, () => convCycleMode(ctl));
       if (ctl.pal && ctl.pal.kind === "mode") return convPaletteSet(ctl, null);
-      if (!convTouch()) ctl.ta.focus();
+      if (!touchKeyboard()) ctl.ta.focus();
       convPaletteSet(ctl, { kind: "mode", items: rows, active: Math.max(0, rows.findIndex((r) => r.current)) });
     }
 
@@ -1721,7 +1716,7 @@
       if (!sw) return;
       if (ctl.pal && ctl.pal.kind === "model") return convPaletteSet(ctl, null);
       // A phone keeps its keyboard down: the rows are tapped there.
-      if (!convTouch()) ctl.ta.focus();
+      if (!touchKeyboard()) ctl.ta.focus();
       convPaletteSet(ctl, { kind: "model", loading: true, items: [], active: 0 });
       let rows = [];
       try {
@@ -1735,7 +1730,7 @@
         return flashToast(`No model list for this agent: type /${sw.command} and its name`);
       }
       convModelPalette(ctl, rows, "");
-      if (ctl.palFilter && !convTouch()) ctl.palFilter.focus();
+      if (ctl.palFilter && !touchKeyboard()) ctl.palFilter.focus();
     }
 
     /// The model menu: its rows by provider (`modelGroups`), narrowed to
@@ -1826,7 +1821,7 @@
       const sw = convCaps(ctl).effortSwitch;
       if (!sw) return;
       if (ctl.pal && ctl.pal.kind === "effort") return convPaletteSet(ctl, null);
-      if (!convTouch()) ctl.ta.focus();
+      if (!touchKeyboard()) ctl.ta.focus();
       // Only the levels the session's model takes, where its CLI says them.
       const opened = { kind: "effort", loading: true, items: [], active: 0 };
       convPaletteSet(ctl, opened);

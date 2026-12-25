@@ -340,7 +340,7 @@ test("the session view keeps its buttons in step, and types through its own inpu
   assert.match(submit, /sessionPath\("followup", id\)/);
   assert.match(submit, /\{ key: "enter" \}/, "an empty composer presses Enter");
   // Enter sends — but never mid-composition (an IME, a dictation).
-  assert.match(page, /e\.key === "Enter" && !e\.shiftKey && !composingKey\(e\)/);
+  assert.match(page, /e\.key === "Enter" && !newLine && !composingKey\(e\)/);
   // Keys and Send keep the composer's focus, so the keyboard stays up.
   assert.match(page, /const send = keepFocus\(/);
   // A tap on the screen types into it, focused inside the tap (iOS raises
@@ -634,6 +634,23 @@ test("a sheet dragged down closes past a third of it or on a flick, else springs
   assert.equal(m.sheetDragCloses(60, 80, 600), true);
   assert.equal(m.sheetDragCloses(12, 10, 600), false);
   assert.equal(m.sheetDragCloses(-80, 50, 600), false);
+});
+
+test("what is typed while a message goes out stays in the box", () => {
+  assert.equal(m.leftToSend("onetwo", "one"), "two");
+  assert.equal(m.leftToSend("one", "one"), "");
+  assert.equal(m.leftToSend("edited since", "one"), "edited since");
+});
+
+test("the terminal is never drawn or measured while hidden, and shown again it is fitted", () => {
+  const page = fs.readFileSync(path.join(__dirname, "..", "dist", "remote", "remote.js"), "utf8");
+  assert.match(page, /if \(boxShown && screen && screen\.view && screen\.view\.ansi\) paintTerminal\(/);
+  assert.match(page.slice(page.indexOf("function fitTerminal(")), /^[^]{0,300}if \(!parts\.box\.clientWidth\) return;/);
+  const face = page.slice(page.indexOf("function setFace("), page.indexOf("let convOpen = null"));
+  const at = ["renderSession()", "syncFit()", "fitTerminal()"].map((c) => face.indexOf(c));
+  assert.ok(at[0] > 0 && at[0] < at[1] && at[1] < at[2], "the box is shown before it is measured");
+  // A fit and a release go one after the other, or the older one can win.
+  assert.equal(page.split('sessionPath("fit"').length - 1, 1, "every size goes through sendFit");
 });
 
 test("every script the phone page loads compiles", () => {

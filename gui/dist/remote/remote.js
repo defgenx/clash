@@ -1469,10 +1469,20 @@
     const m = current();
     if (!want || !m) return;
     if (fitted && fitted.url === m.url && fitted.id === view.id && fitted.cols === want.cols && fitted.rows === want.rows) return;
-    fitted = { url: m.url, id: view.id, ...want };
+    const asked = { url: m.url, id: view.id, ...want };
+    fitted = asked;
     // A machine without the route (an older clash) answers 404: `fitted`
-    // stays, so it is not asked again for this session.
-    await call(m, sessionPath("fit"), { cols: want.cols, rows: want.rows });
+    // stays, so it is not asked again for this session. No answer is asked again.
+    const r = await sendFit(m, asked.id, want);
+    if (!r.status && !r.ok && fitted === asked) fitted = null;
+  }
+
+  /// One size request at a time: a release overtaken by the next fit would
+  /// leave the session at the desktop's size.
+  let fitChain = Promise.resolve();
+  function sendFit(m, id, size) {
+    fitChain = fitChain.then(() => call(m, sessionPath("fit", id), size));
+    return fitChain;
   }
 
   /// Give the desktop its size back.
@@ -1481,7 +1491,7 @@
     const f = fitted;
     fitted = null;
     const m = machines.find((x) => x.url === f.url);
-    if (m) call(m, sessionPath("fit", f.id), { release: true });
+    if (m) sendFit(m, f.id, { release: true });
   }
 
   function toggleFit() {
@@ -1697,7 +1707,7 @@
     const form = el("form", "r-compose");
     const ta = el("textarea");
     ta.rows = 1;
-    ta.setAttribute("enterkeyhint", "send");
+    ta.setAttribute("enterkeyhint", touchKeyboard() ? "enter" : "send");
     ta.setAttribute("aria-label", "Message");
     ta.value = messages.get(view.id) || "";
     const send = keepFocus(button("", "r-btn primary", null));
@@ -1715,8 +1725,10 @@
       paintComposer();
     };
     // Enter sends, as at Claude Code's own prompt; Shift+Enter is a new line.
+    // An on-screen Return is one too: the button sends.
     ta.onkeydown = (e) => {
-      if (e.key === "Enter" && !e.shiftKey && !composingKey(e)) {
+      const newLine = e.shiftKey || (touchKeyboard() && !e.metaKey && !e.ctrlKey);
+      if (e.key === "Enter" && !newLine && !composingKey(e)) {
         e.preventDefault();
         submitMessage();
       }
@@ -1796,9 +1808,11 @@
       : await call(m, sessionPath("followup", id), { text: text.trim() }, 10000);
     sendingMessage = false;
     if (r.ok) {
-      messages.delete(id);
+      const left = leftToSend(messages.get(id) || "", text);
+      if (left) messages.set(id, left);
+      else messages.delete(id);
       buzz(15);
-      if (parts && here()) parts.ta.value = "";
+      if (parts && here()) parts.ta.value = left;
     }
     if (!here()) {
       if (!r.ok) flash(notSent(r, true));
@@ -2056,6 +2070,7 @@
   /// in progress; else the saved one). Wider than the box scrolls sideways.
   function fitTerminal(zoom) {
     if (!term || !parts || !parts.scale.querySelector(".xterm-screen")) return;
+    if (!parts.box.clientWidth) return; // hidden: nothing to measure
     const fullWidth = parts.scale.offsetWidth;
     const cell = (fullWidth - 12) / term.cols;
     // The widest in use so far: the text must not change size as output streams.
@@ -2295,11 +2310,14 @@
       if (store) face === "term" ? store.setItem(REMOTE_FACE_KEY, "term") : store.removeItem(REMOTE_FACE_KEY);
     } catch (_) {}
     buzz(6);
-    if (face === "term") {
-      startScreen();
-      syncFit();
-    } else releaseFit();
+    if (face === "term") startScreen();
+    else releaseFit();
     renderSession();
+    if (face !== "term") return;
+    // Shown again: it may have turned or been resized since.
+    syncFit();
+    fitTerminal();
+    keepLatestInView();
   }
 
   let convOpen = null; // { id, ctl }: the conversation mounted in the session view
@@ -2506,7 +2524,9 @@
     parts.box.classList.toggle("live", liveOn);
     parts.liveTag.classList.toggle("hidden", !liveOn);
 
-    if (screen && screen.view && screen.view.ansi) paintTerminal(screen.view);
+    // Never drawn while hidden: xterm would measure nothing and stay blank.
+    const boxShown = !parts.box.classList.contains("hidden");
+    if (boxShown && screen && screen.view && screen.view.ansi) paintTerminal(screen.view);
     else if (!term) {
       const wait = !row ? (justStarted(view.id) ? "Starting the session…" : "That session is gone.") : running ? (screen ? screenTail(screen.lines).join("\n") || "Empty screen." : "Loading the screen…") : "No screen: the session is not running.";
       if (parts.scale.textContent !== wait) parts.scale.replaceChildren(el("div", "r-term-wait", wait));

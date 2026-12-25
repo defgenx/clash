@@ -382,8 +382,9 @@ by default, asks to confirm) and the phone is a keyboard on that session:
   as one bracketed paste, so its newlines do not submit. The keyboard's
   autocorrect and suggestions find nothing to rewrite (every edit is sent
   and cancelled), so for dictation or a long message use the composer.
-- **The composer sends now**: type in the text box and press Send (or Enter;
-  Shift+Enter is a new line). The text goes to the session as one bracketed
+- **The composer sends now**: type in the text box and press Send (or Enter
+  on a hardware keyboard; Shift+Enter, and Return on the on-screen one, is a
+  new line). What you type while a message goes out stays for the next one. The text goes to the session as one bracketed
   paste followed by Enter (`{ text, submit: true }`), so dictation,
   autocorrect and emoji arrive as you see them. An empty composer's button
   is ⏎: it presses Enter.
@@ -415,6 +416,11 @@ desktop's terminal shows the session laid out for the phone. clash keeps the
 desktop's last size per session to give back (`GuiState.desktop_size` /
 `phone_fit`); `application::remote::fit_size` bounds what a phone may ask
 (30–300 columns, 8–200 rows).
+
+The size is asked again each time the terminal comes back from the
+Conversation view, one request at a time, so a late release never undoes it.
+The page draws and measures the terminal only while it is shown: xterm reads
+no size from a hidden box and would come back blank.
 
 ### Workflows from your phone
 
