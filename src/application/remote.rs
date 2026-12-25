@@ -825,8 +825,9 @@ pub fn state_hash(state: &serde_json::Value) -> String {
     fnv_hex(parts.iter().map(Vec::as_slice))
 }
 
-/// Turns a device may ask for in one read of a conversation.
-pub const MAX_TURNS: usize = 300;
+/// Turns a device may ask for in one read of a conversation: all of them
+/// (`CONV_ALL` in gui/dist/conversation.js).
+pub const MAX_TURNS: usize = 5000;
 
 /// Turns read when a device names no count.
 pub const DEFAULT_TURNS: usize = 30;

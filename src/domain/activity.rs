@@ -162,20 +162,18 @@ pub struct Outcome {
 }
 
 /// A session's conversation, turn by turn, as the Conversation view reads it
-/// (`application::activity::parse_transcript`).
+/// (`application::activity::Conversation`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Transcript {
     /// The newest turns asked for, oldest first.
     pub turns: Vec<Run>,
-    /// Every turn read.
+    /// Every turn of the conversation.
     pub total: usize,
-    /// The file is longer than what is read: earlier turns are not listed.
-    pub truncated: bool,
     /// Changes whenever the transcript does.
     pub stamp: String,
     /// The model the session is on, when known
-    /// (`application::activity::latest_model`), and its name as the agent shows it.
+    /// (`application::activity::Conversation::model`), and its name as the agent shows it.
     pub model: Option<String>,
     pub model_name: Option<String>,
     /// The reasoning effort the transcript last records, when it records one.

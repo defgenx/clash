@@ -12,9 +12,11 @@ use crate::infrastructure::fs::tail::read_tail;
 use crate::infrastructure::harness;
 use crate::infrastructure::hooks::registry;
 use std::collections::HashMap;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::SystemTime;
+use std::sync::{Arc, Mutex};
+use std::time::{Instant, SystemTime};
 
 /// How much of a transcript's end is read: enough for the latest runs.
 const TAIL_BYTES: u64 = 2 * 1024 * 1024;
@@ -139,21 +141,6 @@ fn transcripts(dirs: &TranscriptDirs, agent: AgentKind, cwd: &str, ids: &[String
     out
 }
 
-/// How much of a transcript the Conversation view reads: the newest turns
-/// of even a long session; past it, `truncated` says earlier ones are left out.
-const TRANSCRIPT_BYTES: u64 = 8 * 1024 * 1024;
-
-/// A parsed transcript: its runs, model, effort and permission mode.
-type Parsed = (
-    Vec<Run>,
-    Option<rules::SeenModel>,
-    Option<String>,
-    Option<String>,
-);
-/// With the stamp of the file it was parsed from.
-type CachedTranscript = (String, Parsed);
-static TRANSCRIPTS: Mutex<Option<HashMap<(PathBuf, bool), CachedTranscript>>> = Mutex::new(None);
-
 /// What changes whenever the file does: its size and time.
 pub fn file_stamp(path: &Path) -> String {
     let meta = std::fs::metadata(path).ok();
@@ -172,51 +159,118 @@ pub fn files_stamp(files: &[PathBuf]) -> String {
     stamps.join("_")
 }
 
-/// Conversations kept parsed at once; past it the cache starts over.
+/// Conversations kept parsed at once; past it the one read longest ago goes.
 const MAX_CACHED: usize = 16;
 
-/// The newest `count` turns of the conversation at `path`, read whole
-/// ([`rules::parse_transcript`]; `own`: a subagent's own file), parsed again
-/// only when the file changed.
-pub fn transcript(path: &Path, roots: &Roots, own: bool, count: usize) -> Transcript {
-    let stamp = file_stamp(path);
-    let len = std::fs::metadata(path).map_or(0, |m| m.len());
-    let key = (path.to_path_buf(), own);
-    let cached = || {
-        let cache = TRANSCRIPTS.lock().unwrap_or_else(|e| e.into_inner());
-        let (at, parsed) = cache.as_ref()?.get(&key)?;
-        (*at == stamp).then(|| parsed.clone())
-    };
-    let (runs, model, effort, mode) = cached().unwrap_or_else(|| {
-        // Read and parsed with the cache unlocked: a long conversation at
-        // work must not hold up the read of another.
-        let lines = read_tail(path, TRANSCRIPT_BYTES);
-        let all = || lines.iter().map(String::as_str);
-        let parsed: Parsed = (
-            rules::parse_transcript(all(), roots, own),
-            rules::latest_model(all()),
-            rules::latest_effort(all()),
-            rules::latest_mode(all()),
-        );
-        let mut cache = TRANSCRIPTS.lock().unwrap_or_else(|e| e.into_inner());
-        let map = cache.get_or_insert_with(HashMap::new);
-        if map.len() >= MAX_CACHED && !map.contains_key(&key) {
-            map.clear();
+/// A conversation as far as its file was read: a long one is read whole once,
+/// then only what was appended.
+struct Followed {
+    conversation: rules::Conversation,
+    /// Bytes read, up to the last complete line.
+    offset: u64,
+    /// The last bytes read: other ones there mean the file was rewritten.
+    end: Vec<u8>,
+    /// Where each line that carries pictures starts, by its id.
+    pictured: HashMap<String, u64>,
+}
+
+/// Bytes kept of what was read, to recognise the file by.
+const END_BYTES: u64 = 256;
+
+impl Followed {
+    fn new(own: bool) -> Self {
+        Self {
+            conversation: rules::Conversation::new(own),
+            offset: 0,
+            end: Vec::new(),
+            pictured: HashMap::new(),
         }
-        map.insert(key.clone(), (stamp.clone(), parsed.clone()));
-        parsed
-    });
-    let (turns, total) = rules::newest_turns(runs, count);
-    let (model, model_name) = model.map_or((None, None), |m| (Some(m.id), Some(m.name)));
+    }
+
+    /// Whether `file` still starts with what was read of it.
+    fn continues(&self, file: &mut File) -> bool {
+        let mut end = vec![0; self.end.len()];
+        file.seek(SeekFrom::Start(self.offset - self.end.len() as u64))
+            .and_then(|_| file.read_exact(&mut end))
+            .is_ok_and(|_| end == self.end)
+    }
+
+    /// Read what `path` holds past the last read. A last line without its end
+    /// counts once it is whole JSON; until then it waits.
+    fn catch_up(&mut self, path: &Path, roots: &Roots, own: bool) -> std::io::Result<()> {
+        let mut file = File::open(path)?;
+        if !self.continues(&mut file) {
+            *self = Self::new(own);
+        }
+        file.seek(SeekFrom::Start(self.offset))?;
+        let mut reader = BufReader::with_capacity(1 << 20, file);
+        let mut line = Vec::new();
+        while reader.read_until(b'\n', &mut line)? > 0 {
+            let whole = line.ends_with(b"\n");
+            if !whole && serde_json::from_slice::<serde::de::IgnoredAny>(&line).is_err() {
+                break;
+            }
+            if let Some(id) = self
+                .conversation
+                .feed(&String::from_utf8_lossy(&line), roots)
+            {
+                self.pictured.insert(id, self.offset);
+            }
+            self.offset += line.len() as u64;
+            self.end
+                .extend_from_slice(&line[line.len().saturating_sub(END_BYTES as usize)..]);
+            let extra = self.end.len().saturating_sub(END_BYTES as usize);
+            self.end.drain(..extra);
+            line.clear();
+        }
+        Ok(())
+    }
+}
+
+/// A followed conversation, and when it was last asked for. Each has its own
+/// lock: reading a long one holds up no other.
+type Slot = (Instant, Arc<Mutex<Followed>>);
+static FOLLOWED: Mutex<Option<HashMap<(PathBuf, bool), Slot>>> = Mutex::new(None);
+
+fn followed(path: &Path, own: bool) -> Arc<Mutex<Followed>> {
+    let key = (path.to_path_buf(), own);
+    let mut guard = FOLLOWED.lock().unwrap_or_else(|e| e.into_inner());
+    let map = guard.get_or_insert_with(HashMap::new);
+    if map.len() >= MAX_CACHED && !map.contains_key(&key) {
+        let oldest = map.iter().min_by_key(|(_, (at, _))| *at);
+        if let Some(oldest) = oldest.map(|(k, _)| k.clone()) {
+            map.remove(&oldest);
+        }
+    }
+    let slot = map
+        .entry(key)
+        .or_insert_with(|| (Instant::now(), Arc::new(Mutex::new(Followed::new(own)))));
+    slot.0 = Instant::now();
+    slot.1.clone()
+}
+
+/// The newest `count` turns of the whole conversation at `path`
+/// ([`rules::Conversation`]; `own`: a subagent's own file).
+pub fn transcript(path: &Path, roots: &Roots, own: bool, count: usize) -> Transcript {
+    // Before the read: a write meanwhile then shows as a change to the next.
+    let stamp = file_stamp(path);
+    let slot = followed(path, own);
+    let mut read = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if let Err(e) = read.catch_up(path, roots, own) {
+        tracing::warn!("could not read the conversation {}: {e}", path.display());
+    }
+    let conversation = &read.conversation;
+    let (model, model_name) = conversation
+        .model()
+        .map_or((None, None), |m| (Some(m.id), Some(m.name)));
     Transcript {
-        turns,
-        total,
-        truncated: len > TRANSCRIPT_BYTES,
+        turns: conversation.newest(count),
+        total: conversation.total(),
         stamp,
         model,
         model_name,
-        effort,
-        mode,
+        effort: conversation.effort.clone(),
+        mode: conversation.mode.clone(),
     }
 }
 
@@ -224,17 +278,23 @@ pub fn transcript(path: &Path, roots: &Roots, own: bool, count: usize) -> Transc
 const MAX_PICTURE: usize = 12 * 1024 * 1024;
 
 /// The picture `id` names in the conversation at `path`
-/// ([`rules::picture_in`]): `(mime, base64 data)`, read from the part of the
-/// file its turns come from.
-pub fn picture(path: &Path, id: &str) -> Option<(String, String)> {
+/// ([`rules::picture_in`]): `(mime, base64 data)`.
+pub fn picture(path: &Path, roots: &Roots, own: bool, id: &str) -> Option<(String, String)> {
     if !rules::is_picture_id(id) {
         return None;
     }
-    read_tail(path, TRANSCRIPT_BYTES)
-        .iter()
-        .rev()
-        .find_map(|line| rules::picture_in(line, id))
-        .filter(|(_, data)| data.len() <= MAX_PICTURE)
+    let (key, _) = id.rsplit_once(':')?;
+    let at = {
+        let slot = followed(path, own);
+        let mut read = slot.lock().unwrap_or_else(|e| e.into_inner());
+        read.catch_up(path, roots, own).ok()?;
+        *read.pictured.get(key)?
+    };
+    let mut file = File::open(path).ok()?;
+    file.seek(SeekFrom::Start(at)).ok()?;
+    let mut line = String::new();
+    BufReader::new(file).read_line(&mut line).ok()?;
+    rules::picture_in(&line, id).filter(|(_, data)| data.len() <= MAX_PICTURE)
 }
 
 /// Each subagent's card, from its transcript and the `.meta.json` beside it.
@@ -307,7 +367,7 @@ mod tests {
         std::fs::write(&file, turn(1) + &turn(2) + &turn(3)).unwrap();
         let roots = Roots::default();
         let t = transcript(&file, &roots, false, 2);
-        assert_eq!((t.total, t.truncated), (3, false));
+        assert_eq!(t.total, 3);
         assert_eq!(
             t.turns
                 .iter()
@@ -343,6 +403,56 @@ mod tests {
             ),
             ("Explore", "toolu_9", "ask 5")
         );
+    }
+
+    #[test]
+    fn a_conversation_is_read_whole_however_long_its_file() {
+        use std::io::Write;
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("long.jsonl");
+        let ask = |text: &str| {
+            serde_json::json!({"type":"user","message":{"role":"user","content":text}}).to_string()
+        };
+        let data = "A".repeat(9 * 1024 * 1024);
+        let shot = serde_json::json!({"type":"user","uuid":"shot","message":{"role":"user","content":[
+            {"type":"image","source":{"type":"base64","media_type":"image/png","data":data}}]}});
+        let roots = Roots::default();
+        let prompts = || -> Vec<String> {
+            let t = transcript(&file, &roots, false, 100);
+            assert_eq!(t.total, t.turns.len());
+            t.turns.into_iter().map(|r| r.prompt).collect()
+        };
+        std::fs::write(&file, format!("{}\n{shot}\n", ask("first"))).unwrap();
+        assert_eq!(prompts(), ["first", "[image]"]);
+        let (mime, read) = picture(&file, &roots, false, "shot:0").unwrap();
+        assert_eq!((mime.as_str(), read.len()), ("image/png", data.len()));
+        assert!(picture(&file, &roots, false, "other:0").is_none());
+
+        // What is appended joins it; half a line waits for its other half.
+        let mut end = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&file)
+            .unwrap();
+        let third = ask("third");
+        let (half, rest) = third.split_at(20);
+        end.write_all(half.as_bytes()).unwrap();
+        assert_eq!(prompts().len(), 2);
+        end.write_all(rest.as_bytes()).unwrap();
+        assert_eq!(
+            prompts(),
+            ["first", "[image]", "third"],
+            "whole, its newline still to come"
+        );
+        end.write_all(format!("\n{}\n", ask("fourth")).as_bytes())
+            .unwrap();
+        assert_eq!(prompts(), ["first", "[image]", "third", "fourth"]);
+
+        // Rewritten, longer than what was read of it or shorter: read again.
+        let other = serde_json::json!({"type":"user","message":{"role":"user","content":"B".repeat(10 * 1024 * 1024)}});
+        std::fs::write(&file, format!("{other}\n{}\n", ask("new"))).unwrap();
+        assert_eq!(prompts()[1..], ["new"]);
+        std::fs::write(&file, ask("short")).unwrap();
+        assert_eq!(prompts(), ["short"]);
     }
 
     #[test]

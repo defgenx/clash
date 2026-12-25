@@ -45,6 +45,16 @@ test("a message sent into a turn is a block of its own, between the tool calls",
   assert.equal(v.blocks[1].text, "also the tests\nplease");
 });
 
+test("a question the agent asked shows whole, not its short line", () => {
+  const ask = step({ kind: "ask", doing: "Asking you", done: "Asked you", what: "Which one…", detail: "Which one of the two?" });
+  assert.equal(C.turnView({ ...RUN, steps: [ask] }, 1).blocks[0].text, "Which one of the two?");
+});
+
+test("a page may ask the phone's route for every turn", () => {
+  const rust = fs.readFileSync(path.join(__dirname, "../../src/application/remote.rs"), "utf8");
+  assert.ok(rust.includes(`pub const MAX_TURNS: usize = ${C.CONV_ALL};`));
+});
+
 test("a turn reads as texts, questions and the tool calls between them", () => {
   const v = C.turnView(RUN, 3, { now: T0 + 200000 });
   assert.equal(v.status, "finished");
@@ -88,10 +98,10 @@ test("an answer outliving its kept steps is still shown, and long prompts fold",
 });
 
 test("the header counts tools, files and failures over the turns read", () => {
-  const s = C.convStats({ turns: [RUN, { ...RUN, startedAt: T0 + 300000, endedAt: T0 + 360000, files: ["a", "src/login.rs"] }], total: 40, truncated: true }, false);
+  const s = C.convStats({ turns: [RUN, { ...RUN, startedAt: T0 + 300000, endedAt: T0 + 360000, files: ["a", "src/login.rs"] }], total: 40 }, false);
   assert.deepEqual(
-    { total: s.total, shown: s.shown, earlier: s.earlier, truncated: s.truncated, tools: s.tools, files: s.files, failed: s.failed, span: s.span, working: s.working },
-    { total: 40, shown: 2, earlier: 38, truncated: true, tools: 12, files: 2, failed: 2, span: "6 min", working: false }
+    { total: s.total, shown: s.shown, earlier: s.earlier, tools: s.tools, files: s.files, failed: s.failed, span: s.span, working: s.working },
+    { total: 40, shown: 2, earlier: 38, tools: 12, files: 2, failed: 2, span: "6 min", working: false }
   );
   assert.equal(C.convStats({ turns: [] }).total, 0);
 });

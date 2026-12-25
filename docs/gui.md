@@ -948,7 +948,7 @@ The core is shared, so a TUI view could reuse it; only the GUI has the panel.
 ## Conversation and subagents
 
 A session's transcript reads as turns, the same way a keeper's runs are read
-(`application::activity::parse_transcript`), but whole: every text the agent
+(`application::activity::Conversation`), but whole: every text the agent
 wrote, every question it asked and every tool call. The session's own tab shows
 it as its **Conversation** face, which is also where you **talk to the
 session** (*Composer*, below); the Inspector's ⛭ **Subagents** button opens its
@@ -1000,10 +1000,9 @@ until pointed at; `syncFaceButton` in `gui/dist/app/conversation.js`). The new-s
   turns name each picture by reference only (`images: [{ id, mime }]`, the id
   being `<line id>:<n>`, `application::activity::pictures_of`), never its
   bytes, so a poll stays small; the view reads each one once it scrolls into
-  sight through `get_session_image` (`infrastructure::activity::picture`, from
-  the same 8 MB the turns come from, PNG/JPEG/GIF/WebP, 12 MB at most) and
-  keeps the last 60 it read for the page's life. A picture older than what
-  clash reads says *no longer read*.
+  sight through `get_session_image` (`infrastructure::activity::picture`,
+  PNG/JPEG/GIF/WebP, 12 MB at most) and keeps the last 60 it read for the
+  page's life. One that cannot be read says so.
 - **Which transcript.** A `/clear` or a resume moves a live session to a new
   transcript while its row keeps the id its PTY started under, so the view
   reads, of every id the session's registry entry answers to, the transcript
@@ -1036,10 +1035,13 @@ until pointed at; `syncFaceButton` in `gui/dist/app/conversation.js`). The new-s
   and follows it. A search dims the segments of the turns it hides. Same on the
   phone.
 - **Search.** A turn stays only if it holds every word, in its prompt, a
-  text or a step. Enter goes to the next match and ⇧Enter to the previous one.
-- **Paging.** The newest 30 turns come first, and *Show earlier turns* adds 30
-  more each time. A transcript past 8 MB is read from its end, and a line
-  above the first turn says the older turns are not read.
+  text or a step. Typing reads every turn of the conversation, not only those
+  shown. Enter goes to the next match and ⇧Enter to the previous one.
+- **Paging.** The whole conversation can be read, however long its transcript.
+  The newest 30 turns come first; 30 more come in each time you near the first
+  one (`EARLIER_NEAR_PX`), or from *Show earlier turns*, without moving what
+  you read. Back at the end, updates carry the newest 30 again
+  (`convSyncFollow`), so a long history costs a phone nothing while it follows.
 - **Live.** While it is on screen, an open tab keeps one read open that the
   backend answers the moment the transcript changes: `get_session_turns`
   takes the stamp the tab holds and `waitMs` (`TURNS_HOLD_MS`, 2.5 s; 5 s at
@@ -1088,11 +1090,12 @@ messages: one turn per prompt, with no tool calls (`turns_from_messages`).
 
 The pieces:
 
-- **Backend.** `application::activity::parse_transcript` reads the turns
-  under `TRANSCRIPT_CAPS` (whole texts, call ids on steps; a keeper's runs
-  keep `RUN_CAPS`). `infrastructure::activity::transcript` reads the newest
-  turns from the file's last 8 MB, parsed again only when its stamp
-  (`file_stamp`: size and time) changes, behind `get_session_turns`;
+- **Backend.** `application::activity::Conversation` builds the turns line by
+  line under `TRANSCRIPT_CAPS` (whole texts, call ids on steps; a keeper's runs
+  keep `RUN_CAPS`). `infrastructure::activity::transcript`, behind
+  `get_session_turns`, reads the whole file once, then only what was appended
+  (`Followed`, the 16 conversations read last); a file whose already read part
+  changed is read again from its start.
   `wait_for_turns` holds a read. Subagent cards are `agent_summary`, from
   each subagent's `.meta.json`, behind `get_subagent_cards`; pictures are
   `get_session_image` (the phone's `/image` route).
@@ -1490,7 +1493,7 @@ inside the text cannot end the paste.
   so it starts no turn. Two sources bring its answer into the thread:
   - *The transcript.* When Claude Code records what the command printed
     (`<local-command-stdout>` / `<local-command-stderr>` after its
-    `<command-name>` line), `parse_transcript` makes it a finished turn: the
+    `<command-name>` line), `Conversation` makes it a finished turn: the
     command as the prompt, its text as the answer, colour codes removed. This
     holds under `TRANSCRIPT_CAPS` only; a keeper's runs (`RUN_CAPS`) never
     count a command as a run. It survives a restart, like every turn.

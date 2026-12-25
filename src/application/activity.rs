@@ -51,12 +51,13 @@ const RUN_CAPS: Caps = Caps {
     pictures: false,
 };
 
-/// A conversation read in full: every word it wrote, the steps of a long turn.
+/// A conversation read in full: past what anyone writes or a turn does, so
+/// only a runaway line is ever cut.
 const TRANSCRIPT_CAPS: Caps = Caps {
-    steps: 400,
-    prompt: 12_000,
-    answer: 20_000,
-    said: 12_000,
+    steps: 10_000,
+    prompt: 400_000,
+    answer: 400_000,
+    said: 400_000,
     ids: true,
     local: true,
     pictures: true,
@@ -84,17 +85,6 @@ pub fn parse_runs<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots) -
 /// every line is a sidechain of its parent's conversation.
 pub fn parse_agent_runs<'a>(lines: impl IntoIterator<Item = &'a str>, roots: &Roots) -> Vec<Run> {
     parse(lines, roots, true, RUN_CAPS)
-}
-
-/// [`parse_runs`] (`own`: [`parse_agent_runs`]) for reading the whole
-/// conversation: what the agent wrote kept whole in each `say` step's
-/// `detail`, tool call ids kept, and far larger limits.
-pub fn parse_transcript<'a>(
-    lines: impl IntoIterator<Item = &'a str>,
-    roots: &Roots,
-    own: bool,
-) -> Vec<Run> {
-    parse(lines, roots, own, TRANSCRIPT_CAPS)
 }
 
 /// Whose a transcript line of type `kind` is: Claude Code names it by the
@@ -161,30 +151,68 @@ pub fn said(line: &str) -> Option<Said> {
     })
 }
 
-fn parse<'a>(
-    lines: impl IntoIterator<Item = &'a str>,
-    roots: &Roots,
+/// A tool call by its id: its run, its step counted from the run's first,
+/// and its place in what the run's calls show.
+type CallAt = (String, usize, usize, Option<usize>);
+
+/// The runs of a transcript, built one line at a time: what is appended later
+/// is fed to the same parser.
+#[derive(Debug, Clone)]
+struct Parser {
+    /// A subagent's own transcript: its sidechain lines count.
     own: bool,
     caps: Caps,
-) -> Vec<Run> {
-    let mut runs: Vec<Run> = Vec::new();
-    // Tool call id → (run index, step index, index in `seen`), to mark a
-    // failed result and keep a command's output.
-    let mut calls: Vec<(String, usize, usize, Option<usize>)> = Vec::new();
-    // Per run: what its tool calls show (`keeper_report::extract`).
-    let mut seen: Vec<Vec<Seen>> = Vec::new();
-    // A slash command (a skill run, or a built-in such as /clear): a run
-    // only once the agent answers it, since a built-in never is.
-    let mut command: Option<(String, i64)> = None;
-    for line in lines {
-        let Ok(v) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
+    runs: Vec<Run>,
+    /// The newest run's calls, to mark a failed result and keep a command's
+    /// output.
+    calls: Vec<CallAt>,
+    /// Per run: what its tool calls show (`keeper_report::extract`).
+    seen: Vec<Vec<Seen>>,
+    /// A slash command (a skill run, or a built-in such as /clear): a run
+    /// only once the agent answers it, since a built-in never is.
+    command: Option<(String, i64)>,
+}
+
+impl Parser {
+    fn new(own: bool, caps: Caps) -> Self {
+        Self {
+            own,
+            caps,
+            runs: Vec::new(),
+            calls: Vec::new(),
+            seen: Vec::new(),
+            command: None,
+        }
+    }
+
+    /// The newest `count` runs, oldest first, with what they produced.
+    fn newest(&self, count: usize) -> Vec<Run> {
+        let from = self.runs.len().saturating_sub(count);
+        self.runs[from..]
+            .iter()
+            .zip(&self.seen[from..])
+            .map(|(run, seen)| Run {
+                found: keeper_report::extract(seen),
+                ..run.clone()
+            })
+            .collect()
+    }
+
+    fn feed(&mut self, v: &Value, roots: &Roots) {
+        let Self {
+            own,
+            caps,
+            runs,
+            calls,
+            seen,
+            command,
+        } = self;
+        let (own, caps) = (*own, *caps);
         let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
         let sidechain = v.get("isSidechain").and_then(Value::as_bool) == Some(true);
         if kind == "attachment" && (own || !sidechain) {
-            if let Some(text) = typed_mid_turn(&v) {
-                let at = stamp(&v).unwrap_or(0);
+            if let Some(text) = typed_mid_turn(v) {
+                let at = stamp(v).unwrap_or(0);
                 if runs.is_empty() {
                     seen.push(Vec::new());
                     runs.push(Run {
@@ -211,33 +239,33 @@ fn parse<'a>(
                     );
                 }
             }
-            continue;
+            return;
         }
         if kind == "system" && (own || !sidechain) {
-            if let (Some(end), Some(r)) = (system_end(&v), runs.last_mut()) {
+            if let (Some(end), Some(r)) = (system_end(v), runs.last_mut()) {
                 if r.end == RunEnd::Working {
                     r.end = end(r);
                 }
             }
-            continue;
+            return;
         }
         let Some(msg) = v.get("message") else {
-            continue;
+            return;
         };
         let Some(role) = role_of(kind, msg) else {
-            continue;
+            return;
         };
         if !own && sidechain {
-            continue;
+            return;
         }
-        let at = stamp(&v).or_else(|| stamp(msg)).unwrap_or(0);
+        let at = stamp(v).or_else(|| stamp(msg)).unwrap_or(0);
         let content = msg.get("content").unwrap_or(&Value::Null);
         match role {
             "user" => {
                 // A compaction's summary is a user line nobody typed.
                 let flag = |k: &str| v.get(k).and_then(Value::as_bool) == Some(true);
                 if flag("isMeta") || flag("isCompactSummary") {
-                    continue;
+                    return;
                 }
                 let mut results = false;
                 // The line's pictures are numbered across its items, as
@@ -253,11 +281,11 @@ fn parse<'a>(
                                 let failed =
                                     it.get("is_error").and_then(Value::as_bool) == Some(true);
                                 let inner = it.get("content").unwrap_or(&Value::Null);
-                                settle(&mut runs, &mut seen, &calls, id, failed, &text_of(inner));
+                                settle(runs, seen, calls, id, failed, &text_of(inner));
                                 let found = pictures_of(inner);
                                 if caps.pictures {
-                                    let pics = refs(&v, &found, shown);
-                                    show_pictures(&mut runs, &calls, id, pics);
+                                    let pics = refs(v, &found, shown);
+                                    show_pictures(runs, calls, id, pics);
                                 }
                                 shown += found.len();
                             }
@@ -267,8 +295,8 @@ fn parse<'a>(
                     }
                 }
                 if results {
-                    touch(&mut runs, at);
-                    continue;
+                    touch(runs, at);
+                    return;
                 }
                 let text = text_of(content);
                 if let Some(end) = interruption(&text) {
@@ -276,7 +304,7 @@ fn parse<'a>(
                         r.end = end;
                         r.ended_at = at.max(r.ended_at);
                     }
-                    continue;
+                    return;
                 }
                 let mut prompt = match v.pointer("/origin/kind").and_then(Value::as_str) {
                     Some("task-notification") => notification_prompt(&text),
@@ -289,8 +317,8 @@ fn parse<'a>(
                     prompt = "[image]".into();
                 }
                 if let Some(cmd) = slash_command(&prompt) {
-                    command = Some((cmd, at));
-                    continue;
+                    *command = Some((cmd, at));
+                    return;
                 }
                 // What a command printed, with the command as its prompt.
                 if let Some(out) = local_output(&prompt) {
@@ -307,14 +335,14 @@ fn parse<'a>(
                             ..Default::default()
                         });
                     }
-                    continue;
+                    return;
                 }
                 if prompt.is_empty() || is_noise(&prompt) {
-                    continue;
+                    return;
                 }
-                command = None;
+                *command = None;
                 let images = if caps.pictures {
-                    refs(&v, &pictures_of(content), 0)
+                    refs(v, &pictures_of(content), 0)
                 } else {
                     Vec::new()
                 };
@@ -330,12 +358,12 @@ fn parse<'a>(
             "toolResult" => {
                 let id = msg.get("toolCallId").and_then(Value::as_str).unwrap_or("");
                 let failed = msg.get("isError").and_then(Value::as_bool) == Some(true);
-                settle(&mut runs, &mut seen, &calls, id, failed, &text_of(content));
+                settle(runs, seen, calls, id, failed, &text_of(content));
                 if caps.pictures {
-                    let pics = refs(&v, &pictures_of(content), 0);
-                    show_pictures(&mut runs, &calls, id, pics);
+                    let pics = refs(v, &pictures_of(content), 0);
+                    show_pictures(runs, calls, id, pics);
                 }
-                touch(&mut runs, at);
+                touch(runs, at);
             }
             "assistant" => {
                 if let Some((prompt, started_at)) = command.take() {
@@ -367,7 +395,7 @@ fn parse<'a>(
                         .and_then(Value::as_str)
                         .map(str::to_string)
                         .unwrap_or_else(|| first_line(&text_of(content)));
-                    continue;
+                    return;
                 }
                 for it in content.as_array().into_iter().flatten() {
                     match it.get("type").and_then(Value::as_str).unwrap_or("") {
@@ -412,6 +440,9 @@ fn parse<'a>(
                             let mut step = describe(name, input, roots, at);
                             if caps.ids {
                                 step.id = id.clone();
+                            }
+                            if caps.said > 0 && step.kind == "ask" {
+                                step.detail = clip(&questions(input).join("\n\n"), caps.said);
                             }
                             push_step(run, step, caps.steps);
                             // Counted from the run's first step: kept steps shift
@@ -458,10 +489,75 @@ fn parse<'a>(
             _ => {}
         }
     }
-    for (run, seen) in runs.iter_mut().zip(&seen) {
-        run.found = keeper_report::extract(seen);
+}
+
+fn parse<'a>(
+    lines: impl IntoIterator<Item = &'a str>,
+    roots: &Roots,
+    own: bool,
+    caps: Caps,
+) -> Vec<Run> {
+    let mut parser = Parser::new(own, caps);
+    for v in lines
+        .into_iter()
+        .filter_map(|l| serde_json::from_str(l).ok())
+    {
+        parser.feed(&v, roots);
     }
-    runs
+    parser.newest(usize::MAX)
+}
+
+/// A conversation read in full, one line at a time: every word the agent
+/// wrote kept in each `say` step's `detail`, tool call ids kept, and the
+/// model, effort and permission mode it last records.
+#[derive(Debug, Clone)]
+pub struct Conversation {
+    parser: Parser,
+    /// Each model named, once, the latest last.
+    models: Vec<SeenModel>,
+    pub effort: Option<String>,
+    pub mode: Option<String>,
+}
+
+impl Conversation {
+    /// `own`: a subagent's own file ([`parse_agent_runs`]).
+    pub fn new(own: bool) -> Self {
+        Self {
+            parser: Parser::new(own, TRANSCRIPT_CAPS),
+            models: Vec::new(),
+            effort: None,
+            mode: None,
+        }
+    }
+
+    /// Read the next line. Answers the line's id when it carries pictures, to
+    /// find them by again; `None` too for a line that is no JSON.
+    pub fn feed(&mut self, line: &str, roots: &Roots) -> Option<String> {
+        let v: Value = serde_json::from_str(line).ok()?;
+        self.parser.feed(&v, roots);
+        if let Some(model) = model_signal(&v) {
+            self.models.retain(|m| *m != model);
+            self.models.push(model);
+        }
+        self.effort = effort_in(&v).or(self.effort.take());
+        self.mode = mode_in(&v).or(self.mode.take());
+        let pictured = !pictures_of(v.pointer("/message/content")?).is_empty();
+        line_key(&v).filter(|_| pictured).map(str::to_string)
+    }
+
+    pub fn total(&self) -> usize {
+        self.parser.runs.len()
+    }
+
+    /// The newest `count` turns, oldest first.
+    pub fn newest(&self, count: usize) -> Vec<Run> {
+        self.parser.newest(count.max(1))
+    }
+
+    /// The model the session is on, as the terminal shows it.
+    pub fn model(&self) -> Option<SeenModel> {
+        latest_model(self.models.iter().rev().cloned())
+    }
 }
 
 /// The pictures a message's content carries, in order: its image blocks,
@@ -702,17 +798,14 @@ pub struct SeenModel {
     pub name: String,
 }
 
-/// The model the newest of these says the session is on, as the terminal
-/// shows it: a model switch (`Set model to \`X\`` / `Kept model as \`X\``),
+/// The model the session is on, from the `signals` of its transcript, newest
+/// first: a model switch (`Set model to \`X\`` / `Kept model as \`X\``),
 /// Claude Code's `model` attachment, or the newest assistant message's
 /// `message.model` (Claude Code and OMP). Placeholder names such as
 /// `<synthetic>`, which Claude Code gives its own error messages, are skipped.
-pub fn latest_model<'a>(lines: impl DoubleEndedIterator<Item = &'a str>) -> Option<SeenModel> {
+fn latest_model(signals: impl Iterator<Item = SeenModel>) -> Option<SeenModel> {
     let mut seen: Option<SeenModel> = None;
-    for line in lines.rev() {
-        let Some(found) = model_signal(line) else {
-            continue;
-        };
+    for found in signals {
         match seen.as_mut() {
             None => seen = Some(found),
             // An older attachment names the model the newest signal left out.
@@ -780,11 +873,7 @@ pub fn claude_launch_model(
 }
 
 /// What one transcript line says about the model, if anything.
-fn model_signal(line: &str) -> Option<SeenModel> {
-    if !line.contains("model") {
-        return None;
-    }
-    let v = serde_json::from_str::<Value>(line).ok()?;
+fn model_signal(v: &Value) -> Option<SeenModel> {
     let real = |m: &str| {
         let m = m.trim();
         (!m.is_empty() && !m.starts_with('<')).then(|| m.to_string())
@@ -876,44 +965,32 @@ fn strip_ansi(s: &str) -> String {
     out
 }
 
-/// The reasoning effort the session runs at, as its transcript last records
-/// it: Claude Code's request parameters (`output_config.effort` of an
-/// `api-request` for the main conversation) or OMP's `thinking_level_change`.
-pub fn latest_effort<'a>(lines: impl DoubleEndedIterator<Item = &'a str>) -> Option<String> {
-    lines.rev().find_map(|line| {
-        if !line.contains("api-request") && !line.contains("thinking_level_change") {
-            return None;
+/// The reasoning effort a transcript line records: Claude Code's request
+/// parameters (`output_config.effort` of an `api-request` for the main
+/// conversation) or OMP's `thinking_level_change`.
+fn effort_in(v: &Value) -> Option<String> {
+    let level = match v.get("type").and_then(Value::as_str)? {
+        "api-request" => {
+            let main = v
+                .get("querySource")
+                .and_then(Value::as_str)
+                .is_none_or(|s| s == "repl_main_thread");
+            main.then(|| v.pointer("/params/output_config/effort"))??
         }
-        let v = serde_json::from_str::<Value>(line).ok()?;
-        let level = match v.get("type").and_then(Value::as_str)? {
-            "api-request" => {
-                let main = v
-                    .get("querySource")
-                    .and_then(Value::as_str)
-                    .is_none_or(|s| s == "repl_main_thread");
-                main.then(|| v.pointer("/params/output_config/effort"))??
-            }
-            "thinking_level_change" => v.get("thinkingLevel")?,
-            _ => return None,
-        };
-        level
-            .as_str()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(str::to_string)
-    })
+        "thinking_level_change" => v.get("thinkingLevel")?,
+        _ => return None,
+    };
+    level
+        .as_str()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
 }
 
-/// The permission mode the transcript last records (Claude Code's
+/// The permission mode a transcript line records (Claude Code's
 /// `permissionMode`), in the agent's own word.
-pub fn latest_mode<'a>(lines: impl DoubleEndedIterator<Item = &'a str>) -> Option<String> {
-    lines.rev().find_map(|line| {
-        if !line.contains("\"permissionMode\"") {
-            return None;
-        }
-        let v = serde_json::from_str::<Value>(line).ok()?;
-        v.get("permissionMode")?.as_str().map(str::to_string)
-    })
+fn mode_in(v: &Value) -> Option<String> {
+    v.get("permissionMode")?.as_str().map(str::to_string)
 }
 
 /// The newest `count` turns of `turns`, and how many there were.
@@ -1027,6 +1104,18 @@ pub fn step_line(step: &Step, current: bool) -> String {
 
 /// A tool call as a sentence: Claude Code's tools by name, OMP's in lower
 /// case, MCP tools by server and tool; anything else by its name.
+/// Every question a call asks you.
+fn questions(input: &Value) -> Vec<String> {
+    let text = |v: &Value| {
+        let q = v.get("question")?.as_str()?.trim();
+        (!q.is_empty()).then(|| q.to_string())
+    };
+    match input.get("questions").and_then(Value::as_array) {
+        Some(all) => all.iter().filter_map(text).collect(),
+        None => text(input).into_iter().collect(),
+    }
+}
+
 fn describe(name: &str, input: &Value, roots: &Roots, at: i64) -> Step {
     let s = |k: &str| {
         input
@@ -1145,11 +1234,7 @@ fn describe(name: &str, input: &Value, roots: &Roots, at: i64) -> Step {
             String::new(),
         ),
         "askuserquestion" | "ask" => {
-            let q = input
-                .pointer("/questions/0/question")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .unwrap_or_else(|| s("question"));
+            let q = questions(input).into_iter().next().unwrap_or_default();
             step("ask", "Asking you", "Asked you", q, String::new())
         }
         _ => {
@@ -1606,6 +1691,38 @@ mod tests {
             user: "/u",
         }
     }
+    fn read<'a>(lines: impl IntoIterator<Item = &'a str>, own: bool) -> Conversation {
+        let mut c = Conversation::new(own);
+        for line in lines {
+            c.feed(line, &roots());
+        }
+        c
+    }
+
+    fn last_model<'a>(lines: impl Iterator<Item = &'a str>) -> Option<SeenModel> {
+        read(lines, false).model()
+    }
+
+    fn last_effort<'a>(lines: impl Iterator<Item = &'a str>) -> Option<String> {
+        read(lines, false).effort
+    }
+
+    fn last_mode<'a>(lines: impl Iterator<Item = &'a str>) -> Option<String> {
+        read(lines, false).mode
+    }
+
+    fn transcript<'a>(
+        lines: impl IntoIterator<Item = &'a str>,
+        roots: &Roots,
+        own: bool,
+    ) -> Vec<Run> {
+        let mut c = Conversation::new(own);
+        for line in lines {
+            c.feed(line, roots);
+        }
+        c.newest(usize::MAX)
+    }
+
     fn parse(lines: &[String]) -> Vec<Run> {
         parse_runs(lines.iter().map(String::as_str), &roots())
     }
@@ -1645,7 +1762,7 @@ mod tests {
             result("2026-12-04T10:00:09Z", "toolu_1", false),
             say("2026-12-04T10:00:10Z", &long, "end_turn"),
         ];
-        let runs = parse_transcript(lines.iter().map(String::as_str), &roots(), false);
+        let runs = transcript(lines.iter().map(String::as_str), &roots(), false);
         let say_step = runs[0].steps.last().unwrap();
         assert_eq!(say_step.detail, long.trim());
         assert_eq!(runs[0].steps[0].id, "toolu_1");
@@ -1676,14 +1793,14 @@ mod tests {
             })
         };
         assert_eq!(
-            latest_model(lines.into_iter()),
+            last_model(lines.into_iter()),
             seen("claude-sonnet-4", "Sonnet 4")
         );
         // OMP: `type: message`, the role inside.
         let omp =
             [r#"{"type":"message","message":{"role":"assistant","model":"z-ai/glm-5.3-flash"}}"#];
         assert_eq!(
-            latest_model(omp.into_iter()),
+            last_model(omp.into_iter()),
             seen("z-ai/glm-5.3-flash", "z-ai/glm-5.3-flash")
         );
         // An answer that names its provider apart reads as OMP's selector.
@@ -1691,7 +1808,7 @@ mod tests {
             r#"{"type":"message","message":{"role":"assistant","model":"z-ai/glm-5.3","provider":"openrouter"}}"#,
         ];
         assert_eq!(
-            latest_model(routed.into_iter()),
+            last_model(routed.into_iter()),
             seen("openrouter/z-ai/glm-5.3", "openrouter/z-ai/glm-5.3")
         );
         // A `/model` switch is a line of its own, newer than the last answer.
@@ -1701,14 +1818,14 @@ mod tests {
             r#"{"type":"model_change","model":"openrouter/google/gemini-4-neon","role":"temporary"}"#,
         ];
         assert_eq!(
-            latest_model(switched.into_iter()),
+            last_model(switched.into_iter()),
             seen(
                 "openrouter/google/gemini-4-neon",
                 "openrouter/google/gemini-4-neon"
             )
         );
-        assert_eq!(latest_model(["{}"].into_iter()), None);
-        assert_eq!(latest_model(std::iter::empty::<&str>()), None);
+        assert_eq!(last_model(["{}"].into_iter()), None);
+        assert_eq!(last_model(std::iter::empty::<&str>()), None);
     }
 
     #[test]
@@ -1760,7 +1877,7 @@ mod tests {
             })
         };
         assert_eq!(
-            latest_model([reply].into_iter()),
+            last_model([reply].into_iter()),
             seen("claude-opus-5-5", "Opus 5.5")
         );
         // Claude Code's two spellings of a command's output.
@@ -1768,43 +1885,43 @@ mod tests {
         let system = r#"{"type":"system","subtype":"local_command","content":"<local-command-stdout>Set model to \u001b[1mSonnet 5.5\u001b[22m</local-command-stdout>"}"#;
         let kept = r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Kept model as `Opus 5.5`</local-command-stdout>"}}"#;
         assert_eq!(
-            latest_model([reply, user].into_iter()),
+            last_model([reply, user].into_iter()),
             seen("claude-fable-5-2", "Fable 5.2")
         );
         assert_eq!(
-            latest_model([reply, system].into_iter()),
+            last_model([reply, system].into_iter()),
             seen("claude-sonnet-5-5", "Sonnet 5.5")
         );
         assert_eq!(
-            latest_model([user, kept].into_iter()),
+            last_model([user, kept].into_iter()),
             seen("claude-opus-5-5", "Opus 5.5")
         );
         let default = r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Set model to `Default (Opus 5.5)`</local-command-stdout>"}}"#;
         assert_eq!(
-            latest_model([default].into_iter()),
+            last_model([default].into_iter()),
             seen("claude-opus-5-5", "Opus 5.5")
         );
         let marked = r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Set model to `Opus 5.6 (default)` and saved as your default for new sessions</local-command-stdout>"}}"#;
         assert_eq!(
-            latest_model([marked].into_iter()),
+            last_model([marked].into_iter()),
             seen("claude-opus-5-6", "Opus 5.6")
         );
         // A cancelled picker says nothing.
         let cancel = r#"{"type":"system","subtype":"local_command","content":"<local-command-stdout>Cancelled</local-command-stdout>","commandRun":{"command":"model"}}"#;
         assert_eq!(
-            latest_model([reply, cancel].into_iter()),
+            last_model([reply, cancel].into_iter()),
             seen("claude-opus-5-5", "Opus 5.5")
         );
         // The attachment Claude Code writes with the switch names both, even
         // for a model clash does not list; an older one names a switch's id.
         let attach = r#"{"type":"attachment","attachment":{"type":"model","identity":{"modelId":"claude-mythos-1","marketingName":"Mythos 1"}}}"#;
         assert_eq!(
-            latest_model([reply, attach].into_iter()),
+            last_model([reply, attach].into_iter()),
             seen("claude-mythos-1", "Mythos 1")
         );
         let to_mythos = r#"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Set model to `Mythos 1`</local-command-stdout>"}}"#;
         assert_eq!(
-            latest_model([attach, reply, to_mythos].into_iter()),
+            last_model([attach, reply, to_mythos].into_iter()),
             seen("claude-mythos-1", "Mythos 1")
         );
     }
@@ -1816,8 +1933,8 @@ mod tests {
             r#"{"type":"permission-mode","permissionMode":"plan"}"#,
             r#"{"type":"user","message":{"content":"say \"permissionMode\""}}"#,
         ];
-        assert_eq!(latest_mode(lines.into_iter()), Some("plan".to_string()));
-        assert_eq!(latest_mode(["{}", "nope"].into_iter()), None);
+        assert_eq!(last_mode(lines.into_iter()), Some("plan".to_string()));
+        assert_eq!(last_mode(["{}", "nope"].into_iter()), None);
     }
 
     #[test]
@@ -1829,17 +1946,47 @@ mod tests {
             r#"{"type":"api-request","querySource":"compact","params":{"output_config":{"effort":"low"}}}"#,
             r#"{"type":"assistant","message":{"role":"assistant","content":[]}}"#,
         ];
-        assert_eq!(latest_effort(claude.into_iter()), Some("high".to_string()));
+        assert_eq!(last_effort(claude.into_iter()), Some("high".to_string()));
         let omp = [
             r#"{"type":"thinking_level_change","thinkingLevel":"high","configured":null}"#,
             r#"{"type":"thinking_level_change","thinkingLevel":"off","configured":"off"}"#,
             r#"{"type":"message","message":{"role":"assistant","content":[]}}"#,
         ];
-        assert_eq!(latest_effort(omp.into_iter()), Some("off".to_string()));
-        assert_eq!(latest_effort(["{}", "nope"].into_iter()), None);
+        assert_eq!(last_effort(omp.into_iter()), Some("off".to_string()));
+        assert_eq!(last_effort(["{}", "nope"].into_iter()), None);
         assert_eq!(
-            latest_effort([r#"{"type":"api-request","params":{}}"#].into_iter()),
+            last_effort([r#"{"type":"api-request","params":{}}"#].into_iter()),
             None
+        );
+    }
+
+    #[test]
+    fn long_texts_long_turns_and_every_question_are_kept_whole() {
+        let long = "word ".repeat(20_000);
+        let mut lines = vec![
+            serde_json::json!({"type":"user","message":{"role":"user","content":long}}).to_string(),
+        ];
+        for i in 0..600 {
+            lines.push(serde_json::json!({"type":"assistant","message":{"role":"assistant","content":[
+                {"type":"tool_use","id":format!("t{i}"),"name":"Read","input":{"file_path":"/a"}}]}}).to_string());
+        }
+        let question = "why ".repeat(100);
+        lines.push(
+            serde_json::json!({"type":"assistant","message":{"role":"assistant","content":[
+            {"type":"text","text":long},
+            {"type":"tool_use","id":"q","name":"AskUserQuestion","input":{"questions":[
+                {"question":question},{"question":"And then?"}]}}]}})
+            .to_string(),
+        );
+        let turns = transcript(lines.iter().map(String::as_str), &roots(), false);
+        let turn = &turns[0];
+        assert_eq!((turn.steps.len(), turn.skipped), (602, 0));
+        assert_eq!(turn.prompt, long.trim());
+        assert_eq!(turn.answer, long.trim());
+        assert_eq!(turn.steps[600].detail, long.trim());
+        assert_eq!(
+            turn.steps[601].detail,
+            format!("{}\n\nAnd then?", question.trim())
         );
     }
 
@@ -1892,7 +2039,7 @@ mod tests {
             result("2026-12-04T10:00:02Z", "a", false),
             say("2026-12-04T10:00:05Z", "Found it: a typo.", "end_turn"),
         ];
-        let runs = parse_transcript(lines.iter().map(String::as_str), &roots(), true);
+        let runs = transcript(lines.iter().map(String::as_str), &roots(), true);
         let meta = serde_json::json!({"agentType":"Explore","description":"Find the bug","toolUseId":"toolu_1","model":"haiku","finished":true});
         let a = agent_summary("agent-1", &meta, &runs, false);
         assert_eq!(
@@ -1910,7 +2057,7 @@ mod tests {
         assert_eq!((a.tools, a.files, a.turns), (1, 1, 1));
         assert!(a.ended_at > a.started_at);
 
-        let working = parse_transcript(lines[..2].iter().map(String::as_str), &roots(), true);
+        let working = transcript(lines[..2].iter().map(String::as_str), &roots(), true);
         let w = agent_summary("agent-1", &serde_json::json!({}), &working, true);
         assert_eq!(
             (w.state.as_str(), w.line.as_str()),
@@ -2152,7 +2299,7 @@ mod tests {
         };
         let sidechain = serde_json::json!({"type":"system","subtype":"turn_duration","isSidechain":true,"timestamp":"2026-12-04T10:00:01Z"}).to_string();
         let ends = |lines: Vec<String>| {
-            parse_transcript(lines.iter().map(String::as_str), &roots(), false)
+            transcript(lines.iter().map(String::as_str), &roots(), false)
                 .iter()
                 .map(|r| r.end)
                 .collect::<Vec<_>>()
@@ -2267,7 +2414,7 @@ mod tests {
             ),
             user("2026-12-04T10:00:04Z", "hello"),
         ];
-        let turns = parse_transcript(lines.iter().map(String::as_str), &Roots::default(), false);
+        let turns = transcript(lines.iter().map(String::as_str), &Roots::default(), false);
         assert_eq!(
             turns
                 .iter()
@@ -2673,7 +2820,7 @@ mod tests {
                 {"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"/9j/4AAQ"}}]}]}})
         .to_string();
         let lines = [prompt.clone(), call, result.clone()];
-        let runs = parse_transcript(lines.iter().map(String::as_str), &Roots::default(), false);
+        let runs = transcript(lines.iter().map(String::as_str), &Roots::default(), false);
         assert_eq!(
             runs[0].images,
             vec![Picture {
@@ -2707,7 +2854,7 @@ mod tests {
             r#"{"type":"message","id":"m2","message":{"role":"assistant","content":[{"type":"toolCall","id":"c","name":"read","arguments":{"path":"x.webp"}}],"stopReason":"toolUse"}}"#,
             r#"{"type":"message","id":"m3","message":{"role":"toolResult","toolCallId":"c","content":[{"type":"image","data":"UklG","mimeType":"image/webp"}]}}"#,
         ];
-        let runs = parse_transcript(lines, &Roots::default(), false);
+        let runs = transcript(lines, &Roots::default(), false);
         assert_eq!(runs[0].images[0].id, "m1:0");
         assert_eq!(runs[0].steps[0].images[0].id, "m3:0");
         assert_eq!(

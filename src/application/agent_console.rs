@@ -209,7 +209,7 @@ pub trait AgentConsole: Sync {
         None
     }
 
-    /// The same name for the mode its transcript records (`latest_mode`).
+    /// The same name for the mode its transcript records (`activity::Conversation::mode`).
     fn mode_named(&self, _recorded: &str) -> Option<&'static str> {
         None
     }

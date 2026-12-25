@@ -7,9 +7,10 @@
 (function () {
   const words = () => (typeof module !== "undefined" && module.exports ? require("./status-info.js") : window);
 
-  /// Turns asked for at first, and added by each *Show earlier turns*.
+  /// Turns asked for at first, and added each time the reader nears the first one.
   const CONV_PAGE = 30;
-  // Every turn of a conversation a search opens; the backend caps it.
+  /// Every turn of a conversation, for a search (`MAX_TURNS` in
+  /// src/application/remote.rs).
   const CONV_ALL = 5000;
   /// How often an open, live conversation is read again.
   const CONV_POLL_MS = 2500;
@@ -124,7 +125,7 @@
         blocks.push({ kind: "you", text: st.detail || st.what || "", at: st.at || 0 });
       } else if (st.kind === "ask") {
         group = null;
-        blocks.push({ kind: "ask", text: st.what || "", at: st.at || 0, current });
+        blocks.push({ kind: "ask", text: st.detail || st.what || "", at: st.at || 0, current });
       } else {
         if (!group) {
           group = { kind: "tools", steps: [], raw: [], failed: 0, current: false, at: st.at || 0, images: [] };
@@ -216,7 +217,6 @@
       total,
       shown: turns.length,
       earlier: Math.max(0, total - turns.length),
-      truncated: !!(transcript && transcript.truncated),
       tools,
       files: files.size,
       failed,

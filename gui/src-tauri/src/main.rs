@@ -2887,7 +2887,6 @@ async fn session_turns(
         Ok(Some(clash::domain::activity::Transcript {
             turns,
             total,
-            truncated: false,
             stamp: now,
             model: value,
             model_name: seen.map(|(_, name)| name),
@@ -2976,7 +2975,14 @@ async fn session_image(
         let candidates = project_dir_candidates(&state, &project, &session_id);
         let file = transcript_file(&state, &candidates, &session_id, agent_id.as_deref())
             .ok_or("this conversation has no transcript")?;
-        let (mime, data) = io::picture(&file, &image).ok_or("this picture is gone")?;
+        let (cwd, user) = session_roots(&state, &session_id);
+        let roots = clash::application::activity::Roots {
+            home: "",
+            cwd: &cwd,
+            user: &user,
+        };
+        let (mime, data) =
+            io::picture(&file, &roots, agent_id.is_some(), &image).ok_or("this picture is gone")?;
         Ok(SessionPicture { mime, data })
     })
     .await

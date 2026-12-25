@@ -22,6 +22,8 @@ const FUNCTIONS = [
   "convShown",
   "convModelFilter",
   "convLoad",
+  "convWiden",
+  "convReading",
   "convRead",
   "convReadCards",
   "convCardsMoved",
@@ -128,7 +130,6 @@ const TURNS = {
     { startedAt: T0 + 120000, endedAt: T0 + 130000, prompt: "Now the docs", end: "working", tools: 0, files: [], todos: [], started: [], answer: "", steps: [] },
   ],
   total: 40,
-  truncated: false,
   stamp: "c1",
 };
 const CARDS = [
@@ -483,6 +484,45 @@ test("Show earlier is read at once while a held read waits, and the held read's 
   await settle();
   assert.equal(cards(root).length, 2, "the held read's answer, older than the wider read's, is dropped");
   assert.deepEqual(reads[3], [reads[2][0], "c1", sb.TURNS_HOLD_MS], "and the transcript moved: it is held again at once, for the wider count");
+});
+
+test("older turns come in as the reader nears the first one, a search reads them all, and the end needs only the newest", async () => {
+  const counts = [];
+  const { sb, session } = sandboxFor({
+    replies: {
+      get_session_turns: (args) => {
+        counts.push(args.count);
+        return { ...TURNS, caps: REPORTED.claude };
+      },
+    },
+  });
+  sb.openConversationTab(session);
+  await settle();
+  await settle();
+  const root = sb.state.open.get("s1").el;
+  const main = descendants(root).find((e) => e.classList.contains("conv-main"));
+  const scrollTo = async (top) => {
+    Object.assign(main, { clientHeight: 500, scrollHeight: 5000, scrollTop: top });
+    main.listeners.scroll.forEach((f) => f());
+    await settle();
+    await settle();
+  };
+  await scrollTo(2000);
+  assert.deepEqual(counts, [30], "in the middle of what is shown: nothing more is read");
+  await scrollTo(100);
+  assert.deepEqual(counts, [30, 60]);
+  const search = descendants(root).find((e) => e.classList.contains("conv-search"));
+  search.value = "flaky";
+  search.oninput();
+  await settle();
+  await settle();
+  assert.equal(counts.at(-1), 5000, "a search looks at every turn");
+  search.value = "";
+  search.oninput();
+  await scrollTo(4500);
+  descendants(root).find((e) => e.tagName === "BUTTON" && /^Show \d+ earlier/.test(e.textContent)).onclick();
+  await settle();
+  assert.equal(counts.at(-1), 60, "back at the end, the count started over");
 });
 
 test("an agent's words reach the page without images or the app's classes", () => {
@@ -1054,7 +1094,7 @@ test("the Conversation view asks the capability descriptor, never which agent it
 // ── The look: welcome, motion, the card's tone ──────────────────
 
 const classed = (root, name) => descendants(root).filter((e) => String(e.className || "").split(/\s+/).includes(name));
-const EMPTY = { turns: [], total: 0, truncated: false, stamp: "e0" };
+const EMPTY = { turns: [], total: 0, stamp: "e0" };
 
 test("a session with no turn shows a welcome whose openings fill the field and never send", async () => {
   const { root, ta, calls } = await open({ replies: { get_session_turns: EMPTY } });

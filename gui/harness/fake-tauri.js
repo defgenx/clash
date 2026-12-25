@@ -47,7 +47,7 @@
     conversation_screen: ({ sessionId }) => ({ prompt: F.screens[sessionId] || null, mode: "auto mode", lines: [], panel: (F.panels || {})[sessionId] || [] }),
     get_session_turns: ({ sessionId }) => {
       const turns = F.conversations[sessionId];
-      if (turns) return { stamp: "harness", turns, total: turns.length, truncated: false, caps: F.caps, model: "claude-opus-5-6", modelName: "Opus 5.6", effort: "high" };
+      if (turns) return { stamp: "harness", turns, total: turns.length, caps: F.caps, model: "claude-opus-5-6", modelName: "Opus 5.6", effort: "high" };
       const answer = F.answers[sessionId];
       return answer ? { stamp: "harness", turns: [{ prompt: "", answer, steps: [] }] } : null;
     },

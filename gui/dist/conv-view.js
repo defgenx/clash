@@ -24,6 +24,8 @@
   function create(host) {
     for (const k of HOST) if (typeof host[k] !== "function") throw new Error(`ConvView host: ${k} is missing`);
     const { invoke, keeperEl, svgIcon, renderMarkdown, busyButton, flashToast, uiAlert, dlog, dragHasFiles, droppedPaths, imageUrl, refreshQueuedPrompts, refreshSessions, tabOpen, tabActive, queuedFor, memory } = host;
+    /// Older turns are read once the reader is this close to the first one shown.
+    const EARLIER_NEAR_PX = 600;
     // The head's bar shown or folded, as last chosen on this page (null: the view's default).
     let toolsPref = null;
 
@@ -96,6 +98,7 @@
       search.oninput = () => {
         ctl.query = search.value;
         convApplySearch(ctl);
+        if (ctl.query.trim()) convWiden(ctl, CONV_ALL);
       };
       search.onkeydown = (e) => {
         if (e.key === "Enter") convNextMatch(ctl, e.shiftKey ? -1 : 1);
@@ -168,6 +171,7 @@
           convSyncFollow(ctl);
         }
         convMarkActive(ctl);
+        if (!ctl.follow && !ctl.programmatic && ctl.top < EARLIER_NEAR_PX) convWiden(ctl, ctl.count + CONV_PAGE);
       });
       // The thread's box changes under the reader: the dock grows (a question,
       // a longer draft), or the tab leaves the page and comes back scrolled to
@@ -312,6 +316,32 @@
       if (hits.length) convJump(ctl, hits[hits.length - 1].view.key);
     }
 
+    /// The first turn on screen, and where it stands.
+    function convReading(ctl) {
+      const edge = ctl.main.getBoundingClientRect().top;
+      for (const [key, { el }] of ctl.cardEls) {
+        const box = el.getBoundingClientRect();
+        if (box.bottom > edge) return { key, top: box.top };
+      }
+      return null;
+    }
+
+    /// Show the newest `count` turns, when that brings older ones in; the
+    /// reader stays where they are.
+    async function convWiden(ctl, count) {
+      if (ctl.widening || !ctl.data || count <= ctl.count || !convStats(ctl.data, false).earlier) return;
+      ctl.widening = true;
+      ctl.count = count;
+      ctl.seen = null;
+      try {
+        await convLoad(ctl, true);
+      } finally {
+        ctl.widening = false;
+      }
+      // A search typed while a page was on its way still wants every turn.
+      if (ctl.query.trim()) convWiden(ctl, CONV_ALL);
+    }
+
     /// Read the turns again; `fresh` asks even when nothing changed.
     async function convLoad(ctl, fresh) {
       if (ctl.stopped) return;
@@ -438,7 +468,10 @@
       }
     }
 
+    /// Follow the end, or stay with the reader. At the end the newest turns are
+    /// enough, so an update stays small; away from it every turn shown is kept.
     function convSyncFollow(ctl) {
+      if (!ctl.query.trim() && !ctl.widening) ctl.count = ctl.follow || !ctl.data ? CONV_PAGE : Math.max(CONV_PAGE, ctl.data.turns.length);
       ctl.followBtn.classList.toggle("on", ctl.follow);
       ctl.followBtn.textContent = ctl.follow ? "● Following" : "Follow";
       ctl.endBtn.classList.toggle("hidden", ctl.follow);
@@ -511,24 +544,19 @@
         return v;
       });
 
+      // Older turns go in above the reader: the turn they read keeps its place.
+      const held = ctl.widening ? convReading(ctl) : null;
       ctl.earlier.replaceChildren();
       if (st.earlier) {
         const more = keeperEl("button", "act-btn small", `Show ${Math.min(CONV_PAGE, st.earlier)} earlier turn${Math.min(CONV_PAGE, st.earlier) === 1 ? "" : "s"}`);
         more.type = "button";
         more.onclick = () => {
-          ctl.count += CONV_PAGE;
-          const keep = ctl.main.scrollHeight - ctl.main.scrollTop;
-          ctl.seen = null;
           ctl.follow = false;
           convSyncFollow(ctl);
-          convLoad(ctl, true).then(() => {
-            ctl.main.scrollTop = ctl.main.scrollHeight - keep;
-          });
+          convWiden(ctl, ctl.count + CONV_PAGE);
         };
         ctl.earlier.appendChild(more);
         ctl.earlier.appendChild(keeperEl("span", "hint", `${st.earlier} before these`));
-      } else if (st.truncated) {
-        ctl.earlier.appendChild(keeperEl("span", "hint", "This conversation is long: the turns before these are not read."));
       }
 
       const was = ctl.main.scrollTop;
@@ -539,8 +567,11 @@
         keys.add(v.key);
         const sig = JSON.stringify([v.blocks, v.status, v.prompt, v.images, v.todos, v.files, v.error, v.took, v.clock, ctl.openAll, [...ctl.toggled].filter(([k]) => k.startsWith(`${v.key}#`)), ctl.unfolded.has(v.key)]);
         const had = ctl.cardEls.get(v.key);
+        // Put back last: the map keeps the thread's order when older turns come in.
+        ctl.cardEls.delete(v.key);
         if (had && had.sig === sig) {
           had.view = v;
+          ctl.cardEls.set(v.key, had);
           continue;
         }
         const el = convTurnEl(ctl, v);
@@ -576,6 +607,10 @@
       convApplySearch(ctl);
       ctl.programmatic = true;
       ctl.main.scrollTop = ctl.follow ? ctl.main.scrollHeight : was;
+      if (held && !ctl.follow) {
+        const now = ctl.cardEls.get(held.key);
+        if (now) ctl.main.scrollTop += now.el.getBoundingClientRect().top - held.top;
+      }
       requestAnimationFrame(() => {
         ctl.programmatic = false;
         convMarkActive(ctl);
@@ -601,7 +636,7 @@
 
       const prompt = keeperEl("div", `conv-prompt${v.earlier ? " earlier" : ""}${v.command ? " command" : ""}`);
       prompt.appendChild(keeperEl("span", "conv-who", v.earlier ? "" : ctl.src.agentId ? "Its task" : ""));
-      if (!v.pictureOnly) prompt.appendChild(keeperEl("div", "conv-prompt-text", v.earlier ? "This turn began before what clash reads." : v.prompt));
+      if (!v.pictureOnly) prompt.appendChild(keeperEl("div", "conv-prompt-text", v.earlier ? "This turn began before this transcript." : v.prompt));
       if (v.images.length) prompt.appendChild(convPicturesEl(ctl, v.images, "A picture sent with the prompt"));
       if (v.foldPrompt && !ctl.unfolded.has(v.key)) {
         prompt.classList.add("folded");
@@ -722,7 +757,7 @@
             () => {
               b.classList.add("gone");
               b.disabled = true;
-              b.title = "This picture is no longer in the transcript clash reads";
+              b.title = "This picture is no longer in the transcript";
             },
           );
         if (typeof IntersectionObserver === "function") {
