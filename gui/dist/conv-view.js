@@ -26,6 +26,8 @@
     const { invoke, keeperEl, svgIcon, renderMarkdown, busyButton, flashToast, uiAlert, dlog, dragHasFiles, droppedPaths, imageUrl, refreshQueuedPrompts, refreshSessions, tabOpen, tabActive, queuedFor, memory } = host;
     /// Older turns are read once the reader is this close to the first one shown.
     const EARLIER_NEAR_PX = 600;
+    /// Past this many turns the rail's segments touch, so they all fit its height.
+    const RAIL_DENSE = 60;
     // The head's bar shown or folded, as last chosen on this page (null: the view's default).
     let toolsPref = null;
 
@@ -914,7 +916,7 @@
       pin.title = "List the turns";
       pin.setAttribute("aria-label", "Turns");
       pin.onclick = () => convOutlinePin(ctl, !ctl.outlinePinned);
-      const strip = keeperEl("div", "conv-strip");
+      const strip = keeperEl("div", `conv-strip${rows.length > RAIL_DENSE ? " dense" : ""}`);
       const card = keeperEl("div", "conv-strip-card");
       const panel = keeperEl("div", "conv-outline-panel");
       panel.appendChild(keeperEl("div", "conv-outline-head", `TURNS · ${(ctl.data && ctl.data.total) || 0}`));

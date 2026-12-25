@@ -2423,6 +2423,10 @@ button.conv-end.hidden { display: none; }
 .conv-strip-track { position: relative; flex: 1; min-height: 0; width: 14px; }
 .conv-strip { display: flex; flex-direction: column; align-items: stretch; gap: 2px; height: 100%; }
 button.conv-seg { flex: 1 1 0; min-height: 2px; max-height: 56px; width: 100%; padding: 0; border: 0; background: transparent; cursor: pointer; display: flex; justify-content: center; }
+.conv-strip.dense { gap: 0; }
+.conv-strip.dense button.conv-seg { min-height: 0; }
+.conv-strip.dense button.conv-seg::before { border-radius: 0; }
+.conv-strip.dense button.conv-seg.active { min-height: 4px; }
 button.conv-seg::before { content: ""; height: 100%; width: 4px; border-radius: 2px; background: color-mix(in srgb, var(--fg-dim) 30%, transparent); transition: width 0.12s, background 0.12s; }
 button.conv-seg.past::before { background: color-mix(in srgb, var(--accent) 55%, transparent); }
 button.conv-seg.active::before { width: 8px; background: var(--accent); }

@@ -1032,7 +1032,8 @@ until pointed at; `syncFaceButton` in `gui/dist/app/conversation.js`). The new-s
   segment shows its turn (prompt, start time, tool calls, duration) and a
   click jumps to it. **≡** lists the turns by prompt; a row jumps and closes
   the list. Away from the end, **⤓** at its foot goes back to the newest turn
-  and follows it. A search dims the segments of the turns it hides. Same on the
+  and follows it. Past 60 turns the segments touch, so any number
+  fits the rail. A search dims the segments of the turns it hides. Same on the
   phone.
 - **Search.** A turn stays only if it holds every word, in its prompt, a
   text or a step. Typing reads every turn of the conversation, not only those
