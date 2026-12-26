@@ -246,25 +246,31 @@ pub(crate) struct ConversationScreen {
     panel: Vec<String>,
 }
 
-/// The numbered question a session shows right now, if any. One read, no
-/// hold: the frontend polls while a session is prompting. Refused (`foreign:`,
-/// `stopped:`) for a session whose PTY is not this clash's.
+/// The numbered question and the panel a session shows. Read at once, or with
+/// `after` (a `hash` it answered) once the screen differs from that one,
+/// `wait_secs` at most. Refused (`foreign:`, `stopped:`) for a session whose
+/// PTY is not this clash's.
 #[tauri::command]
 pub(crate) async fn conversation_screen(
     state: State<'_, GuiState>,
     session_id: String,
+    after: Option<String>,
+    wait_secs: Option<u64>,
 ) -> Result<ConversationScreen, String> {
-    screen(&state, session_id).await
+    screen(&state, session_id, after, wait_secs.unwrap_or(0)).await
 }
 
 /// What `conversation_screen` does, for the phone's route as well.
 pub(crate) async fn screen(
     state: &GuiState,
     session_id: String,
+    after: Option<String>,
+    wait_secs: u64,
 ) -> Result<ConversationScreen, String> {
     let (session, _, _) = listed(state, &session_id)?;
     input::on_pty(&session).map_err(|r| r.message())?;
-    let (lines, _, hash) = crate::watch_screen(session_id, None, 0).await?;
+    let wait = wait_secs.min(clash::application::remote::MAX_WATCH_SECS);
+    let (lines, _, hash) = crate::watch_screen(session_id, after, wait).await?;
     let panel = panel_on(&session, &lines).await?;
     let console = console(session.agent);
     Ok(ConversationScreen {

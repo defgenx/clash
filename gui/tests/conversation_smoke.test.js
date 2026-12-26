@@ -90,7 +90,7 @@ const FUNCTIONS = [
   "convQuestionPaint",
   "mountQuestion",
   "convOutlinePin",
-  "convModeChord", "convScreenLines", "convPanelOpen", "convPanelWatch", "convPanelExpect", "convPanelsSync", "convTitleSync", "convChipSend", "convPanelEl", "convPanelClose", "convPanelCloseBtn", "convPanelBarPaint",
+  "convModeChord", "convScreen", "convPanelDue", "convPanelFollow", "convQuestionSync", "convPanelOpen", "convPanelWatch", "convPanelExpect", "convPanelsSync", "convTitleSync", "convChipSend", "convPanelEl", "convPanelClose", "convPanelCloseBtn", "convPanelBarPaint",
   "convAnswer",
   "convChoice",
   "convTypedChoice",
@@ -792,7 +792,7 @@ test("what is typed while a message goes out is kept, sent or refused", async ()
     type(ta, "first");
     keydown(ta, "Enter");
     await settle();
-    assert.equal(ta.readOnly, false, "the field is free");
+    assert.ok(!ta.disabled && !ta.readOnly, "the field is free");
     type(ta, "second");
     answer();
     await settle();
@@ -1732,6 +1732,66 @@ test("a panel the terminal draws in place of its input box is a card, whoever op
   assert.ok(texts(panels()[1]).join("\n").includes("On the terminal") && texts(panels()[1]).join("\n").includes("49 servers"));
   const close = descendants(panels()[1]).find((e) => e.tagName === "BUTTON" && e.textContent === "Close");
   assert.ok(close, "a panel in place of the input box offers Close");
+});
+
+test("a command shows as sent at once, and its panel as soon as the terminal draws it", async () => {
+  const caps = { ...REPORTED.claude, screenPanels: true };
+  const idle = { prompt: null, hash: "a0", mode: null, lines: [], panel: [] };
+  const held = [];
+  let sent;
+  const h = await open({
+    caps,
+    replies: {
+      conversation_send: () => new Promise((done) => (sent = done)),
+      // With `after` the backend answers when the screen changes, no sooner.
+      conversation_screen: (a) => (a.after ? new Promise((done) => held.push({ after: a.after, done })) : idle),
+    },
+  });
+  const bubbles = () => descendants(h.root).filter((e) => String(e.className || "").startsWith("conv-prompt pending"));
+  const panels = () => descendants(h.root).filter((e) => String(e.className || "").startsWith("conv-panel") && e.tagName === "SECTION");
+  const turn = async () => {
+    for (let i = 0; i < 8; i++) await settle();
+  };
+  type(h.ta, "/anything");
+  keydown(h.ta, "Escape");
+  keydown(h.ta, "Enter");
+  await turn();
+  assert.equal(h.ta.value, "", "the field is free before the send is answered");
+  assert.equal(bubbles().length, 1);
+  sent({ outcome: "sent", queued: 0 });
+  await turn();
+  // No tick, no clock: only the terminal's own change brings the panel.
+  assert.deepEqual(held.map((x) => x.after), ["a0"]);
+  held[0].done({ ...idle, hash: "a1", panel: ["  Settings  Usage", "  Loading…"] });
+  await turn();
+  assert.equal(panels().length, 1);
+  assert.ok(texts(panels()[0]).join("\n").includes("/anything"));
+  assert.equal(bubbles().length, 0, "the card takes the bubble's place");
+  assert.equal(held[1].after, "a1");
+  held[1].done({ ...idle, hash: "a2", panel: ["  Settings  Usage", "  8% used"] });
+  await turn();
+  assert.ok(texts(panels()[0]).join("\n").includes("8% used"));
+  // Closed on the terminal: nothing is left to follow.
+  held[2].done({ ...idle, hash: "a3" });
+  await turn();
+  assert.equal(held.length, 3);
+});
+
+test("a command that opens a picker shows its question, though no status reports one", async () => {
+  const prompt = { question: "Select a model", choices: [{ key: "1", label: "Default" }, { key: "2", label: "Opus" }] };
+  let up = null;
+  const h = await open({
+    caps: { ...REPORTED.claude, screenPanels: true },
+    replies: {
+      conversation_screen: () => ({ prompt: up, hash: up ? "b1" : "b0", mode: null, lines: [], panel: [] }),
+      conversation_send: () => ((up = prompt), { outcome: "sent", queued: 0 }),
+    },
+  });
+  type(h.ta, "/model");
+  keydown(h.ta, "Escape");
+  keydown(h.ta, "Enter");
+  for (let i = 0; i < 10; i++) await settle();
+  assert.ok(texts(h.root).includes("Select a model"));
 });
 
 test("an open panel can always be left: a bar over the field, Esc, or sending", async () => {

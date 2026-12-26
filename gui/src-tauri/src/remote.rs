@@ -572,6 +572,23 @@ fn watch_slots() -> &'static std::sync::Arc<tokio::sync::Semaphore> {
     SLOTS.get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_WATCHES)))
 }
 
+/// A held watch's slot, kept until it is answered; none for a read answered
+/// at once. The refusal when every slot is taken.
+fn watch_slot(wait: u64) -> Result<Option<tokio::sync::OwnedSemaphorePermit>, Box<Response>> {
+    if wait == 0 {
+        return Ok(None);
+    }
+    watch_slots()
+        .clone()
+        .try_acquire_owned()
+        .map(Some)
+        .map_err(|_| {
+            Box::new(cors(
+                (StatusCode::TOO_MANY_REQUESTS, "too many live screens").into_response(),
+            ))
+        })
+}
+
 fn state_watch_slots() -> &'static std::sync::Arc<tokio::sync::Semaphore> {
     static SLOTS: OnceLock<std::sync::Arc<tokio::sync::Semaphore>> = OnceLock::new();
     SLOTS.get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(core::MAX_STATE_WATCHES)))
@@ -815,7 +832,7 @@ struct Source {
     /// The models the session can be switched to (`conversation_models`).
     models: Act<(), serde_json::Value>,
     /// The question on screen (`conversation_screen`).
-    question: Act<(), serde_json::Value>,
+    question: Act<(Option<String>, u64), serde_json::Value>,
     /// What waits in the session's follow-up queue, oldest first.
     queued: Act<(), Vec<String>>,
     /// Drop one queued follow-up by position (`cancel_queued_prompt`).
@@ -1052,10 +1069,11 @@ fn gui_source(app: AppHandle) -> Source {
                 serde_json::to_value(list).map_err(|e| e.to_string())
             })
         }),
-        question: std::sync::Arc::new(move |id, ()| {
+        question: std::sync::Arc::new(move |id, (after, wait)| {
             let app = for_question.clone();
             Box::pin(async move {
-                let screen = crate::conversation::screen(&app.state::<GuiState>(), id).await?;
+                let screen =
+                    crate::conversation::screen(&app.state::<GuiState>(), id, after, wait).await?;
                 serde_json::to_value(screen).map_err(|e| e.to_string())
             })
         }),
@@ -2262,17 +2280,9 @@ async fn api_screen(
     }
     let (after, wait) = core::watch_query(query.as_deref().unwrap_or(""));
     // A held watch polls the daemon on a connection of its own: bounded.
-    let _slot = if wait > 0 {
-        match watch_slots().clone().try_acquire_owned() {
-            Ok(slot) => Some(slot),
-            Err(_) => {
-                return cors(
-                    (StatusCode::TOO_MANY_REQUESTS, "too many live screens").into_response(),
-                )
-            }
-        }
-    } else {
-        None
+    let _slot = match watch_slot(wait) {
+        Ok(slot) => slot,
+        Err(r) => return *r,
     };
     let kind = (src.known)(&id);
     match (src.watch)(id, (after, wait)).await {
@@ -2984,16 +2994,22 @@ async fn api_models(
 }
 
 /// The numbered question on the session's screen, if any, with the screen's
-/// fingerprint (`conversation_screen`).
+/// fingerprint (`conversation_screen`). Held like `api_screen`.
 async fn api_question(
     AxState(src): AxState<Source>,
     AxPath(id): AxPath<String>,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
     headers: HeaderMap,
 ) -> Response {
     if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
         return r;
     }
-    conversation_answer((src.question)(id, ()).await)
+    let (after, wait) = core::watch_query(query.as_deref().unwrap_or(""));
+    let _slot = match watch_slot(wait) {
+        Ok(slot) => slot,
+        Err(r) => return *r,
+    };
+    conversation_answer((src.question)(id, (after, wait)).await)
 }
 
 /// The follow-ups waiting for this session, oldest first, and no other
@@ -4892,7 +4908,7 @@ pub(crate) mod tests {
             models: Arc::new(|_, ()| {
                 Box::pin(async { Ok(serde_json::json!([{ "value": "opus" }])) })
             }),
-            question: Arc::new(|id, ()| {
+            question: Arc::new(|id, _| {
                 Box::pin(async move {
                     if id == "s1" {
                         Ok(serde_json::json!({ "prompt": null, "hash": "ab" }))

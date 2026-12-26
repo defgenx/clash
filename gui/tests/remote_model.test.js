@@ -513,6 +513,7 @@ test("each conversation command is one of the machine's session routes", () => {
   assert.deepEqual(m.convRequest("conversation_mode", { sessionId: "s1", mode: "plan mode" }), { path: "conv-mode", body: { mode: "plan mode" } });
   assert.deepEqual(m.convRequest("conversation_models", { sessionId: "s1" }), { path: "models" });
   assert.deepEqual(m.convRequest("conversation_screen", {}), { path: "question" });
+  assert.deepEqual(m.convRequest("conversation_screen", { after: "ab", waitSecs: 2 }), { path: "question?after=ab&wait=2" });
   assert.deepEqual(m.convRequest("cancel_queued_prompt", { index: 2 }), { path: "queued/cancel", body: { index: 2 } });
   assert.deepEqual(m.convRequest("get_subagent_cards", {}), { value: [] });
   assert.deepEqual(m.convRequest("explorer_find", {}), { value: { matches: [], capped: false } });

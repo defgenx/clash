@@ -25,7 +25,12 @@
   const TURNS_HOLD_MS = 2500;
   /// How long the screen's old question is ignored after it was answered.
   const ANSWER_SETTLE_MS = 3000;
-  // A command's panel is read often while it draws, then slowly, and not for ever.
+  /// How long the backend holds a read of the screen for it to change, and the
+  /// least time between two: a panel's moving art changes it all the time.
+  const SCREEN_HOLD_S = 2;
+  const SCREEN_GAP_MS = 120;
+  /// How long a command just sent has to draw its panel, and how long a panel
+  /// read by difference is followed.
   const PANEL_SETTLE_MS = 6000;
   const PANEL_WATCH_MS = 120000;
   /// How often the screen is read for a panel while none shows.
@@ -1013,6 +1018,8 @@
     TURNS_HOLD_MS,
     POLL_IDLE_MS,
     ANSWER_SETTLE_MS,
+    SCREEN_HOLD_S,
+    SCREEN_GAP_MS,
     PENDING_LATE_MS,
     PENDING_DROP_MS,
     HISTORY_MAX,

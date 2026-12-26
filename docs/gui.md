@@ -1432,8 +1432,9 @@ inside the text cannot end the paste.
   send is refused; a held read goes out with the send (`convHold`, see
   *Live*), so the prompt and the answer show as soon as the agent writes
   them.
-- **`conversation_screen(sessionId)`** reads the numbered question on the
-  screen (`screen_prompt`) once, with the screen's fingerprint and the agent's
+- **`conversation_screen(sessionId, after, waitSecs)`** reads the numbered
+  question on the screen (`screen_prompt`), at once or, given `after` (the last
+  fingerprint it answered), as soon as the screen differs from that one, with the screen's fingerprint and the agent's
   `mode` as its screen names it (`AgentConsole::mode_on_screen`: Claude Code's
   footer, `⏵⏵ auto mode on` or `⏸ manual mode on`, whose `(shift+tab to cycle)`
   is missing in manual mode and on a narrow screen; OMP's status line, `🗺 Plan` or `🗺 Plan ⏸`; Hermes'
@@ -1516,9 +1517,11 @@ inside the text cannot end the paste.
       panel taller than the terminal has its rule in the scrollback: when the
       screen says Esc leaves and shows no rule, the 200 rows above it are read
       too (`panel_on` in `conversation.rs`). The
-      view reads the screen every two seconds while the session runs (every
-      second while a panel shows, and a few times right after a built-in is
-      sent), and `panelsFollow` keeps one card for it: named after the
+      view looks at the screen every two seconds while the session runs. For
+      six seconds after a command is sent, and while a panel shows, it
+      follows it instead (`convPanelFollow`): each read is held by the
+      backend until the screen changes, so a panel shows as the terminal
+      draws it. And `panelsFollow` keeps one card for it: named after the
       command just sent, else *On the terminal* — so a panel opened in the
       terminal, from the phone, or before the view was opened shows too. The
       card follows the panel while it moves (another tab of the dialog) and
@@ -1531,12 +1534,14 @@ inside the text cannot end the paste.
       lines of 400 characters at most). When the text sent names a command
       the `/` menu lists as `builtin` (`builtinCommand`; the send loads the
       list if the palette never did), the view reads the screen just before
-      the send and again afterwards (every half second for six seconds, then
-      every two, for two minutes), and `panelLines` keeps what the command
+      the send and follows it afterwards with the same held reads, for two
+      minutes, and `panelLines` keeps what the command
       added. A card read this way is dropped when the transcript tells its
       command, so nothing shows twice.
 
-    Either way the card sits in the thread in place of a pending bubble —
+    A command leaves the field and shows as a *Sending…* bubble at once, like
+    any message; a numbered question it opens (a picker) shows as the question
+    card. Either way the card takes the bubble's place in the thread —
     the command, *On the terminal now*, the text — with **Close**, which
     presses Esc in the session (`conversation_key`), while the panel is up;
     afterwards it says *What the terminal showed*. The way out never
