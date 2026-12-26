@@ -816,6 +816,8 @@ struct Source {
     team_start: Act<core::TeamStart, String>,
     /// The session's transcript turns and caps (`get_session_turns`).
     turns: Act<core::TurnsQuery, serde_json::Value>,
+    /// The session's subagents (`get_subagent_cards`).
+    subagents: Act<(), serde_json::Value>,
     /// One picture of the conversation (`get_session_image`).
     image: Act<core::ImageQuery, serde_json::Value>,
     /// A message from the Conversation composer (`conversation_send`).
@@ -993,6 +995,7 @@ fn gui_source(app: AppHandle) -> Source {
     let for_commands = app.clone();
     let for_models = app.clone();
     let for_question = app.clone();
+    let for_subagents = app.clone();
     let for_queued = app.clone();
     let for_cancel = app.clone();
     let for_resume = app.clone();
@@ -1014,6 +1017,16 @@ fn gui_source(app: AppHandle) -> Source {
                 )
                 .await?;
                 serde_json::to_value(turns).map_err(|e| e.to_string())
+            })
+        }),
+        subagents: std::sync::Arc::new(move |id, ()| {
+            let app = for_subagents.clone();
+            Box::pin(async move {
+                let project = crate::displayed_session(&app.state::<GuiState>(), &id)
+                    .map(|(s, _)| s.project)
+                    .unwrap_or_default();
+                let cards = crate::subagent_cards(app, project, id).await?;
+                serde_json::to_value(cards).map_err(|e| e.to_string())
             })
         }),
         image: std::sync::Arc::new(move |id, query| {
@@ -1759,6 +1772,10 @@ fn router(source: Source) -> Router {
         .route(
             "/api/sessions/{id}/turns",
             get(api_turns).options(preflight),
+        )
+        .route(
+            "/api/sessions/{id}/subagents",
+            get(api_subagents).options(preflight),
         )
         .route(
             "/api/sessions/{id}/image",
@@ -2796,6 +2813,19 @@ async fn api_turns(
         Err(e) => return cors((StatusCode::BAD_REQUEST, e).into_response()),
     };
     conversation_answer((src.turns)(id, query).await)
+}
+
+/// A session's subagents, as cards (`get_subagent_cards`); one is read in
+/// full by `api_turns` with its id as `agent`.
+async fn api_subagents(
+    AxState(src): AxState<Source>,
+    AxPath(id): AxPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
+        return r;
+    }
+    conversation_answer((src.subagents)(id, ()).await)
 }
 
 /// One picture of a session's conversation (`get_session_image`):
@@ -4864,6 +4894,9 @@ pub(crate) mod tests {
                     }))
                 })
             }),
+            subagents: Arc::new(|_, ()| {
+                Box::pin(async { Ok(serde_json::json!([{ "id": "agent-a1" }])) })
+            }),
             image: Arc::new(|_, q| {
                 Box::pin(
                     async move { Ok(serde_json::json!({ "mime": "image/png", "data": q.image })) },
@@ -4957,6 +4990,7 @@ pub(crate) mod tests {
         .await;
         let routes = [
             ("GET", "/api/sessions/s1/turns", ""),
+            ("GET", "/api/sessions/s1/subagents", ""),
             ("GET", "/api/sessions/s1/image?image=u-1:0", ""),
             ("POST", "/api/sessions/s1/say", r#"{"text":"hi"}"#),
             ("POST", "/api/sessions/s1/conv-key", r#"{"key":"esc"}"#),
@@ -6175,6 +6209,7 @@ pub(crate) mod tests {
             "async fn api_input(",
             "async fn api_start(",
             "async fn api_turns(",
+            "async fn api_subagents(",
             "async fn api_say(",
             "async fn api_conv_key(",
             "async fn api_conv_mode(",

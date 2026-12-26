@@ -1080,7 +1080,11 @@ until pointed at; `syncFaceButton` in `gui/dist/app/conversation.js`). The new-s
   every 3 s (`CARDS_EVERY_MS`) even though the session's own transcript stands
   still (the held read then lasts half that), so a subagent that
   works on after its turn ended still shows: the head then says *A subagent
-  is working*. The Subagents tab
+  is working*. Those at work also stand over the field (`convCrewPaint`,
+  `crewView`), whatever turn started them and wherever the thread is scrolled:
+  a line that folds, and a row each that opens it. One that wrote nothing for
+  30 minutes (`SUB_SILENT_MS`) is taken as stopped: a killed process never says
+  it ended. The Subagents tab
   lists them, working first and then newest, with their type, model, task,
   last line, tool calls and duration (`get_subagent_cards`). The one you pick
   is read in full beside the list, with the same turn view. Below 900 px the

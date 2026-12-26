@@ -2438,6 +2438,7 @@
         openLabel: "Terminal",
         openTitle: "Show this session's terminal instead",
         openSession: () => setFace("term"),
+        openSubagent: (agentId, row) => subagentSheet(id, agentId, row),
         // The page's bars carry the title and status; the rail's 🔍 opens the search.
         tools: "hidden",
       });
@@ -2447,6 +2448,31 @@
       convFindNext = null;
     }
     if (convOpen && Date.now() - convQueuedAt > 3000) convRefreshQueued();
+  }
+
+  /// One subagent of session `id`, read in full in a sheet over the
+  /// conversation.
+  function subagentSheet(id, agentId, row) {
+    let reader = null;
+    const working = () => ((convOpen && convOpen.ctl && convOpen.ctl.rawCards) || []).some((c) => c.id === agentId && c.state === "working");
+    openSheet(
+      (host) => {
+        sheetHead(host, row.title, row.kind);
+        const box = el("div", "r-sub conv-host");
+        host.append(box);
+        reader = convView.mountConversation(box, {
+          tabKey: id,
+          project: "",
+          sessionId: id,
+          agentId,
+          title: row.title,
+          kind: "Subagent",
+          live: working,
+          tools: "hidden",
+        });
+      },
+      () => reader && reader.stop()
+    );
   }
 
   function dropConversation() {
@@ -4881,7 +4907,9 @@
       const t = e.touches[0];
       const handle = e.target.closest(".r-grab, .r-bsheet-h") && !e.target.closest("button");
       const field = e.target.closest("textarea, input, select, [contenteditable]");
-      sheetDrag = e.touches.length === 1 && (handle || (bsheet.scrollTop <= 0 && !field)) ? { x: t.clientX, y: t.clientY, at: performance.now(), dy: 0, lock: false } : null;
+      // A thread that scrolls inside the sheet keeps the finger for itself.
+      const thread = e.target.closest(".r-sub");
+      sheetDrag = e.touches.length === 1 && (handle || (bsheet.scrollTop <= 0 && !field && !thread)) ? { x: t.clientX, y: t.clientY, at: performance.now(), dy: 0, lock: false } : null;
     },
     { passive: true }
   );

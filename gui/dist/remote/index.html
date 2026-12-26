@@ -343,6 +343,12 @@
   .r-conv .conv-dock, .r-conv .conv-dock-in { display: flex; flex-direction: column; min-height: 0; }
   .r-conv .conv-dock-in > * { flex: none; }
   .r-conv .conv-dock-in > .conv-question { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  /* While you type, the line that counts the subagents is enough. */
+  body.r-keyboard .r-conv .conv-crew-list { display: none; }
+  @media (pointer: coarse) { .r-conv .conv-crew-head { min-height: 40px; } }
+  /* A subagent read in a sheet: its thread scrolls, not the sheet. */
+  .r-sub { height: calc(var(--r-vv-h, 100vh) * 0.72); min-height: 0; margin: 8px -6px 0; }
+  .r-sub .conv-head { display: none; }
   .r-conv .conv-choice-input { scroll-margin-block: 24px; }
   /* Over the rail, whose buttons keep their size in a short thread. */
   .r-conv .conv-dock { z-index: 1; }

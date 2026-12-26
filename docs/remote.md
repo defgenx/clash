@@ -266,8 +266,10 @@ the inbox or the Sessions tab:
   terminal only, shows no switch. The thread itself only scrolls up and down:
   tables fold and diagrams are drawn to the width as in a document, and only a
   long line of code scrolls sideways, in its own box. The paperclip attaches
-  photos and files. Not
-  on the phone yet: subagent cards and `@` file mentions.
+  photos and files.
+  Subagents show as on the desktop, in the turn that started them and over the
+  field while they work; a tap reads one in a sheet (`subagentSheet`). Not on
+  the phone yet: `@` file mentions.
 - **Its screen, live**, on the Terminal side of the switch: drawn by the desktop's terminal (xterm) with your
   terminal palette and font, filling the pane with its latest line at the
   bottom — it stays there when the dock grows or the keyboard opens. Each
@@ -1144,6 +1146,7 @@ clash too ([Cloudflare Tunnel](#cloudflare-tunnel)).
 | `POST /api/sessions/{id}/scroll` | token + actions | `{ "turns": -3, "col": 10, "row": 4 }` → 204: turn the mouse wheel over the screen (`turns` < 0 scrolls up, at most 30 a call, at the 0-based cell, kept on the screen), as reports in the screen's own encoding built by `wheel_bytes`, never bytes from the device; a screen that reads no mouse is 409 `no-mouse:` |
 | `POST /api/sessions/{id}/fit` | token + actions | `{ "cols": 47, "rows": 34 }` → 204: size the session for the phone (outside 30–300 × 8–200 is 400); `{ "release": true }` gives the desktop its size back |
 | `POST /api/sessions/{id}/followup` | token + actions | `{ "text": "…" }` → `{ queued }` |
+| `GET /api/sessions/{id}/subagents` | token + actions | the session's subagents as cards, what the desktop's `get_subagent_cards` answers; one is read in full by `/turns?agent=<id>` |
 | `GET /api/sessions/{id}/image` | token + actions | `?image=<id>&agent=` → what the desktop's `get_session_image` answers: `{ mime, data }`, one picture a turn names (`images[].id`), base64; an id that is not `<line id>:<n>` is 400 |
 | `GET /api/sessions/{id}/turns` | token + actions | `?count=&stamp=&agent=&wait=` → what the desktop's `get_session_turns` answers: `{ turns, total, stamp, model, caps }`, the transcript flattened into turns (the newest `count`, 30 by default, 5000 at most) and `caps`, what the session's agent can do (`blocked` says no message or key can be sent: `foreign` or `stopped`); with `stamp` current, `{ caps }` alone. `wait` (ms, 5000 at most) holds a read whose `stamp` is current until the transcript changes, so the page shows a line as soon as the agent writes it (docs/gui.md → *Live*). `agent` reads one of the session's subagents instead; an id that cannot name a transcript, or a count or a wait that is not a number, is 400 |
 | `POST /api/sessions/{id}/say` | token + actions (`now`: + control) | `{ "text": "…", "when": "auto" }` → `{ outcome, queued }` as the desktop's composer: `outcome` is `sent` (pasted now), `queued` (waits for an idle prompt) or `started` (a stashed session was started, then queued). `when` is `auto` (default; the follow-up queue's rule, so it never lands in a working session) or `now` (interjects into a working session: needs `remote.control`, else 403). Over 16 KB or an unknown `when` is 400; a refusal is 409 with its text, which leads with `empty:`, `prompting:`, `busy:`, `foreign:`, `stopped:` or `queue-full:` |

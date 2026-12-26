@@ -264,6 +264,9 @@
     return ws.every((x) => hay.includes(x));
   }
 
+  /// A subagent whose process died never says it ended: one that wrote nothing
+  /// for this long is taken as stopped.
+  const SUB_SILENT_MS = 30 * 60 * 1000;
   const SUB_ORDER = { working: 0, failed: 1, stopped: 2, finished: 3 };
 
   /// The subagent list: working ones first, then newest first.
@@ -271,7 +274,8 @@
     const w = words();
     return (cards || [])
       .map((c) => {
-        const state = TURN_LOOK[c.state] ? c.state : "finished";
+        const silent = c.state === "working" && now - (c.endedAt || c.startedAt || now) > SUB_SILENT_MS;
+        const state = silent ? "stopped" : TURN_LOOK[c.state] ? c.state : "finished";
         const look = TURN_LOOK[state];
         const took = c.endedAt > c.startedAt ? w.runDuration(c.endedAt - c.startedAt) : "";
         return {
@@ -304,22 +308,38 @@
     return (step.id && list.find((c) => c.toolUseId === step.id)) || list.find((c) => c.description && c.description === step.what) || null;
   }
 
-  /// The rows of an `agents` block: each call with the subagent it started
-  /// (`cards` from `subagentList`), how that one stands and what it is
-  /// doing. A call no card answers yet is starting while its turn works.
+  /// A subagent (a card of `subagentList`) as a row: how it stands and what it
+  /// is doing.
+  function agentRow(c) {
+    const took = c.state === "working" ? c.when : c.took ? `took ${c.took}` : "";
+    return {
+      sub: c.id,
+      title: c.title,
+      kind: [c.type, c.model].filter(Boolean).join(" · "),
+      state: c.state,
+      line: c.line,
+      facts: [c.tools ? `${c.tools} tool call${c.tools === 1 ? "" : "s"}` : "", took].filter(Boolean).join(" · "),
+    };
+  }
+
+  /// The subagents at work (`cards` from `subagentList`), whatever turn
+  /// started them, the oldest first so a row keeps its place.
+  function crewView(cards) {
+    const rows = (cards || [])
+      .filter((c) => c.state === "working")
+      .sort((a, b) => a.startedAt - b.startedAt)
+      .map(agentRow);
+    return { rows, line: `${rows.length} subagent${rows.length === 1 ? "" : "s"} working` };
+  }
+
+  /// The rows of an `agents` block: each call with the subagent it started. A
+  /// call no card answers yet is starting while its turn works.
   function agentRows(block, cards, status) {
     const rows = (block.agents || []).map((st) => {
       const c = subagentFor(cards, st);
-      const state = c ? c.state : status === "working" ? "starting" : "finished";
-      const took = c && (state === "working" ? c.when : c.took ? `took ${c.took}` : "");
-      return {
-        sub: c ? c.id : "",
-        title: (c && c.description) || st.what || (c && c.title) || "A subagent",
-        kind: c ? [c.type, c.model].filter(Boolean).join(" · ") : "",
-        state,
-        line: c ? c.line : state === "starting" ? "Starting…" : "",
-        facts: c ? [c.tools ? `${c.tools} tool call${c.tools === 1 ? "" : "s"}` : "", took].filter(Boolean).join(" · ") : "",
-      };
+      if (c) return { ...agentRow(c), title: c.description || st.what || c.title };
+      const starting = status === "working";
+      return { sub: "", title: st.what || "A subagent", kind: "", state: starting ? "starting" : "finished", line: starting ? "Starting…" : "", facts: "" };
     });
     const n = rows.length;
     const working = rows.filter((r) => r.state === "working" || r.state === "starting").length;
@@ -395,6 +415,8 @@
     subagentList,
     subagentFor,
     agentRows,
+    crewView,
+    SUB_SILENT_MS,
     cardsDue,
     isAgentStep,
     subagentCounts,

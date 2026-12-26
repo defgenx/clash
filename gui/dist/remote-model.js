@@ -749,7 +749,7 @@
     conversation_screen: (a) => ({ path: `question${convQuery([["after", a.after], ["wait", a.waitSecs]])}` }),
     resume_after_limit: () => ({ path: "resume-later", body: {} }),
     cancel_queued_prompt: (a) => ({ path: "queued/cancel", body: { index: a.index } }),
-    get_subagent_cards: () => ({ value: [] }),
+    get_subagent_cards: () => ({ path: "subagents" }),
     explorer_find: () => ({ value: { matches: [], capped: false } }),
   };
   function convRequest(cmd, args) {

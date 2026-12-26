@@ -258,6 +258,7 @@
       ctl.mem.pending = reconcilePending(ctl.mem.pending, ctl.data ? ctl.data.turns : [], now);
       convComposerSync(ctl);
       convTailPaint(ctl);
+      convCrewPaint(ctl);
       convLiveTick(ctl, now);
       // "Answer sent…" lasts as long as the answer may still be on its way.
       if (ctl.answered && now - ctl.answered.at >= ANSWER_SETTLE_MS) {
@@ -300,9 +301,12 @@
       return turnLive(sess, turns[turns.length - 1], Date.now());
     }
 
-    /// How many of the session's subagents are at work, from their last read cards.
+    /// The session's subagents at work, from their last read cards.
+    function convCrew(ctl) {
+      return crewView(ctl.src.live() ? subagentList(ctl.rawCards || []) : []);
+    }
     function convCrewWorking(ctl) {
-      return (ctl.rawCards || []).filter((c) => c.state === "working").length;
+      return convCrew(ctl).rows.length;
     }
 
     /// Show the turns holding every word of `query`, on the newest one: the
@@ -447,13 +451,16 @@
             ctl.data = ctl.mem && ctl.mem.silent ? { ...t, turns: withoutSilent(t.turns, ctl.mem.silent) } : t;
             // The composer's state is the session's: ask for it now, not at the next refresh.
             if (ctl.src.composer && had && turnMoved(had, ctl.data.turns)) refreshSessions();
-            if (!ctl.src.agentId && t.turns.some((r) => (r.steps || []).some(isAgentStep))) await convReadCards(ctl, false);
+            // Once whatever the turns say: one started before them may still work.
+            if (!ctl.src.agentId && (!ctl.cardsAt || t.turns.some((r) => (r.steps || []).some(isAgentStep)))) await convReadCards(ctl, false);
+            else await convCardsMoved(ctl);
             convPaint(ctl);
           } else if (ctl.data) {
             if (capsChanged || (await convCardsMoved(ctl))) convPaint(ctl);
             else convPaintStats(ctl);
           }
           if (ctl.dock) {
+            convCrewPaint(ctl);
             convComposerSync(ctl);
             convLiveTick(ctl, Date.now());
           }
@@ -883,26 +890,53 @@
       head.appendChild(keeperEl("span", "conv-agents-line", crew.line));
       if (crew.working) head.appendChild(keeperEl("span", "keeper-run-spin"));
       box.appendChild(head);
-      for (const r of crew.rows) {
-        const opens = !!(r.sub && ctl.src.openSubagent);
-        const row = keeperEl(opens ? "button" : "div", `conv-agent ${r.state}`);
-        if (opens) {
-          row.type = "button";
-          row.title = "Read this subagent";
-          row.onclick = () => ctl.src.openSubagent(r.sub);
-        }
-        row.appendChild(keeperEl("span", "conv-agent-dot"));
-        const body = keeperEl("span", "conv-agent-body");
-        const top = keeperEl("span", "conv-agent-top");
-        top.appendChild(keeperEl("span", "conv-agent-title", r.title));
-        if (r.kind) top.appendChild(keeperEl("span", "conv-agent-kind", r.kind));
-        body.appendChild(top);
-        if (r.line) body.appendChild(keeperEl("span", "conv-agent-line", r.line));
-        row.appendChild(body);
-        if (r.facts) row.appendChild(keeperEl("span", "conv-agent-facts", r.facts));
-        box.appendChild(row);
-      }
+      for (const r of crew.rows) box.appendChild(convAgentRow(ctl, r));
       return box;
+    }
+
+    /// One subagent as a row, which opens it once it has a card.
+    function convAgentRow(ctl, r) {
+      const opens = !!(r.sub && ctl.src.openSubagent);
+      const row = keeperEl(opens ? "button" : "div", `conv-agent ${r.state}`);
+      if (opens) {
+        row.type = "button";
+        row.title = "Read this subagent";
+        row.onclick = () => ctl.src.openSubagent(r.sub, r);
+      }
+      row.appendChild(keeperEl("span", "conv-agent-dot"));
+      const body = keeperEl("span", "conv-agent-body");
+      const top = keeperEl("span", "conv-agent-top");
+      top.appendChild(keeperEl("span", "conv-agent-title", r.title));
+      if (r.kind) top.appendChild(keeperEl("span", "conv-agent-kind", r.kind));
+      body.appendChild(top);
+      row._line = keeperEl("span", "conv-agent-line", r.line);
+      body.appendChild(row._line);
+      row.appendChild(body);
+      row._facts = keeperEl("span", "conv-agent-facts", r.facts);
+      row.appendChild(row._facts);
+      return row;
+    }
+
+    /// The subagents at work, over the field wherever the thread is scrolled:
+    /// a line that folds, and a row each. A row is updated in place, so it
+    /// never leaves from under a tap.
+    function convCrewPaint(ctl) {
+      const crew = convCrew(ctl);
+      ctl.crewEl.classList.toggle("hidden", !crew.rows.length);
+      ctl.crewEl.classList.toggle("shut", !!ctl.mem.crewShut);
+      ctl.crewHead.setAttribute("aria-expanded", String(!ctl.mem.crewShut));
+      ctl.crewLine.textContent = crew.line;
+      const ids = crew.rows.map((r) => r.sub).join(" ");
+      if (ids !== ctl.crewIds) {
+        ctl.crewIds = ids;
+        ctl.crewList.replaceChildren(...crew.rows.map((r) => convAgentRow(ctl, r)));
+        return;
+      }
+      crew.rows.forEach((r, i) => {
+        const row = ctl.crewList.children[i];
+        row._line.textContent = r.line;
+        row._facts.textContent = r.facts;
+      });
     }
 
     /// The outline is a strip across the top of the thread: one segment per
@@ -1053,7 +1087,21 @@
       ctl.questionEl.tabIndex = -1;
       ctl.panelBar = keeperEl("div", "conv-panel-bar hidden");
       ctl.panelBar.dataset.panel = "";
-      inner.append(ctl.questionEl, ctl.panelBar);
+      ctl.crewEl = keeperEl("div", "conv-crew hidden");
+      ctl.crewHead = keeperEl("button", "conv-crew-head");
+      ctl.crewHead.type = "button";
+      ctl.crewHead.title = "Show or fold the subagents at work";
+      ctl.crewHead.onclick = () => {
+        ctl.mem.crewShut = !ctl.mem.crewShut;
+        convCrewPaint(ctl);
+      };
+      ctl.crewLine = keeperEl("span", "conv-crew-line");
+      const crewCaret = keeperEl("span", "conv-crew-caret");
+      crewCaret.innerHTML = svgIcon("chevron", 12);
+      ctl.crewHead.append(keeperEl("span", "keeper-run-spin"), ctl.crewLine, crewCaret);
+      ctl.crewList = keeperEl("div", "conv-crew-list");
+      ctl.crewEl.append(ctl.crewHead, ctl.crewList);
+      inner.append(ctl.questionEl, ctl.panelBar, ctl.crewEl);
 
       const box = keeperEl("div", "conv-compose");
       ctl.compose = box;

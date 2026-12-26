@@ -30,6 +30,9 @@ const FUNCTIONS = [
   "convCrewWorking",
   "convLive",
   "convAgentsEl",
+  "convAgentRow",
+  "convCrew",
+  "convCrewPaint",
   "convSyncFollow",
   "convShowTools",
   "convPaintStats",
@@ -354,7 +357,7 @@ test("a turn's pictures show by reference, read once each, and zoom on a click",
 
 test("a subagent at work shows in the thread after its turn ended, and its card is read again", async () => {
   const solo = { ...TURNS, turns: TURNS.turns.slice(0, 1), total: 1, stamp: "solo" };
-  let card = { ...CARDS[0], state: "working", endedAt: 0, line: "Reading src/b.rs" };
+  let card = { ...CARDS[0], state: "working", endedAt: Date.now(), line: "Reading src/b.rs" };
   const { sb, calls, timers, session, clock } = sandboxFor({
     replies: {
       get_session_turns: (args) => (args.stamp === "solo" ? { caps: REPORTED.claude } : { ...solo, caps: REPORTED.claude }),
@@ -1732,6 +1735,37 @@ test("a panel the terminal draws in place of its input box is a card, whoever op
   assert.ok(texts(panels()[1]).join("\n").includes("On the terminal") && texts(panels()[1]).join("\n").includes("49 servers"));
   const close = descendants(panels()[1]).find((e) => e.tagName === "BUTTON" && e.textContent === "Close");
   assert.ok(close, "a panel in place of the input box offers Close");
+});
+
+test("the subagents at work stand over the field, whatever turn started them, and leave when they end", async () => {
+  const now = Date.now();
+  const at = (id, o) => ({ ...CARDS[0], id, toolUseId: `x-${id}`, description: `Job ${id}`, state: "working", line: "Reading a.rs", startedAt: now - 5000, endedAt: now, ...o });
+  let cards = () => [at("a"), at("b", { startedAt: now - 9000 }), at("dead", { endedAt: now - 3 * 3600000 }), at("done", { state: "finished" })];
+  const none = { ...TURNS, turns: TURNS.turns.map((t) => ({ ...t, steps: [] })) };
+  const h = await open({
+    replies: { get_subagent_cards: () => cards(), get_session_turns: (a) => (a.agentId ? none : { ...none, caps: REPORTED.claude }) },
+  });
+  const crew = () => descendants(h.root).find((e) => String(e.className || "").startsWith("conv-crew"));
+  const rows = () => descendants(crew()).filter((e) => String(e.className || "").startsWith("conv-agent "));
+  const tick = async () => {
+    h.clock.now += h.sb.CARDS_EVERY_MS + 1;
+    h.timers.filter((t) => !t.cleared).forEach((t) => t.fn());
+    for (let i = 0; i < 6; i++) await settle();
+  };
+  assert.deepEqual(rows().map((r) => texts(r)[0]), ["Job b", "Job a"], "the oldest first; one long silent and one finished are out");
+  assert.ok(texts(crew()).includes("2 subagents working"));
+  const first = rows()[0];
+  cards = () => [at("a"), at("b", { startedAt: now - 9000, line: "Running tests" })];
+  await tick();
+  assert.equal(rows()[0], first, "a row stays under the finger");
+  assert.ok(texts(first).includes("Running tests"));
+  first.onclick();
+  assert.deepEqual(h.seen.subs, ["b"]);
+  descendants(crew()).find((e) => e.className === "conv-crew-head").onclick();
+  assert.ok(crew().classList.contains("shut"));
+  cards = () => [at("a", { state: "finished" }), at("b", { state: "finished" })];
+  await tick();
+  assert.ok(crew().classList.contains("hidden"));
 });
 
 test("a command shows as sent at once, and its panel as soon as the terminal draws it", async () => {

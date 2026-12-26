@@ -3065,6 +3065,15 @@ async fn get_subagent_cards(
     project: String,
     session_id: String,
 ) -> Result<Vec<clash::domain::activity::AgentSummary>, String> {
+    subagent_cards(app, project, session_id).await
+}
+
+/// What `get_subagent_cards` does, for the phone's route as well.
+async fn subagent_cards(
+    app: tauri::AppHandle,
+    project: String,
+    session_id: String,
+) -> Result<Vec<clash::domain::activity::AgentSummary>, String> {
     use clash::application::activity::Roots;
     use clash::domain::ports::DataRepository;
     try_blocking(move || {

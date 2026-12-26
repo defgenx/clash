@@ -2558,6 +2558,18 @@ button.conv-agent:hover { background: var(--bg-hover); }
 .conv-agent.starting { --c: var(--st-thinking); }
 .conv-agent.finished { --c: color-mix(in srgb, var(--green) 55%, var(--fg-dim)); }
 .conv-agent.failed { --c: var(--red); }
+.conv-agent-line:empty, .conv-agent-facts:empty { display: none; }
+.conv-crew { flex: none; display: flex; flex-direction: column; border: 1px solid color-mix(in srgb, var(--st-running) 40%, var(--border)); border-radius: 14px; background: var(--bg-raised); overflow: hidden; }
+.conv-crew.hidden, .conv-crew.shut .conv-crew-list { display: none; }
+.conv-crew-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 12px; border: none; background: none; color: var(--fg); font: inherit; font-size: 12px; font-weight: 600; text-align: left; cursor: pointer; }
+.conv-crew-head:hover { background: var(--bg-hover); }
+.conv-crew-head .keeper-run-spin { width: 12px; height: 12px; }
+.conv-crew-line { flex: 1; }
+.conv-crew-caret { display: flex; color: var(--fg-dim); transform: rotate(90deg); }
+.conv-crew.shut .conv-crew-caret { transform: none; }
+/* Three rows, then it scrolls: the thread keeps the room. */
+.conv-crew-list { display: flex; flex-direction: column; gap: 2px; max-height: 148px; padding: 0 6px 6px; overflow-y: auto; overscroll-behavior: contain; }
+.conv-crew-list .conv-agent { flex: none; }
 .conv-agent-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
 .conv-agent.working .conv-agent-dot { animation: row-breathe 2.2s ease-in-out infinite; }
 .conv-agent.starting .conv-agent-dot { animation: soft-pulse 1.4s ease-in-out infinite; }
@@ -2775,6 +2787,11 @@ button.conv-pal-row.save .conv-pal-name { color: var(--accent); }
 /* A phone-width thread spends its width on the text: a narrower gutter,
    thinner margins, the same gaps between turns. */
 @container conv (max-width: 520px) {
+  /* The title keeps the first line; what it is and what it did go under. */
+  .conv-agent { flex-wrap: wrap; row-gap: 1px; }
+  .conv-agent-kind { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .conv-agent-facts { flex: 1 0 100%; padding-left: 18px; }
+  .conv-crew-list { max-height: 200px; }
   .conv-head { padding: 8px 10px 6px; gap: 6px; }
   .conv-bar { gap: 6px; }
   .conv-main { padding: 14px 12px 8px; }
