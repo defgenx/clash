@@ -8,6 +8,11 @@ function restartSessionPoll() {
   sessionPoll = setInterval(refreshSessions, state.settings.refreshSecs * 1000);
 }
 
+// Pane-area geometry changes that bypass renderPanes (details panel
+// open/close, sidebar drag) still move the slots. Observed here, not in
+// browser.js: it can fire before the parts loaded after that one.
+new ResizeObserver(() => syncBrowserWebviews()).observe($("terminal-host"));
+
 (async () => {
   applyStaticIcons(); // before first paint — never show the unicode fallbacks
   initFilesPanel();

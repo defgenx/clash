@@ -124,3 +124,11 @@ test("no two shared modules put the same name on the window", () => {
     assert.ok(owner.size > 100, `${page}: the modules were read`);
   }
 });
+
+test("a resize of the panes is observed only once every part is loaded", () => {
+  const part = (f) => fs.readFileSync(path.join(DIST, f), "utf8");
+  const files = appParts();
+  const last = files[files.length - 1];
+  assert.match(part(last), /^new ResizeObserver\(\(\) => syncBrowserWebviews\(\)\)/m);
+  for (const f of files.slice(0, -1)) assert.doesNotMatch(part(f), /^new ResizeObserver\(/m, `${f} observes before the page is whole`);
+});

@@ -514,9 +514,3 @@ listen("browser-open-tab", (event) => {
   const url = event.payload;
   if (typeof url === "string" && /^https?:\/\//.test(url)) openBrowserTab(url, "background");
 });
-
-// Pane-area geometry changes that bypass renderPanes (details panel
-// open/close, sidebar drag) still move the slots — observe the host.
-new ResizeObserver(() => {
-  syncBrowserWebviews();
-}).observe($("terminal-host"));
