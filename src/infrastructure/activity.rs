@@ -266,6 +266,7 @@ pub fn transcript(path: &Path, roots: &Roots, own: bool, count: usize) -> Transc
     Transcript {
         turns: conversation.newest(count),
         total: conversation.total(),
+        waiting: conversation.waiting().to_vec(),
         stamp,
         model,
         model_name,

@@ -256,7 +256,7 @@
         });
       }
       if (!ctl.dock) return;
-      ctl.mem.pending = reconcilePending(ctl.mem.pending, ctl.data ? ctl.data.turns : [], now);
+      convSettlePending(ctl, now);
       convComposerSync(ctl);
       convTailPaint(ctl);
       convCrewPaint(ctl);
@@ -507,8 +507,8 @@
     /// Until the first read it stands as for a conversation that has turns, so
     /// nothing comes or goes when they show.
     function convHeadSync(ctl) {
-      if (!ctl.data) return;
-      const v = headView({ turns: ctl.data.total || ctl.data.turns.length, pending: ctl.mem ? ctl.mem.pending.length : 0 });
+      const turns = ctl.data ? ctl.data.total || ctl.data.turns.length : 1;
+      const v = headView({ turns, pending: ctl.mem ? ctl.mem.pending.length + convWaiting(ctl).length : 0 });
       ctl.outline.classList.toggle("hidden", !v.outline);
       const tools = v.tools && ctl.toolsShown;
       ctl.bar.classList.toggle("hidden", !tools);
@@ -603,14 +603,14 @@
       });
       for (const k of [...ctl.panelEls.keys()]) if (!panels.some((p) => p.id === k)) ctl.panelEls.delete(k);
       if (!thread.length) {
-        const welcome = ctl.mem && showWelcome({ turns: 0, pending: ctl.mem.pending.length, mode: ctl.mode });
+        const welcome = ctl.mem && showWelcome({ turns: 0, pending: ctl.mem.pending.length + convWaiting(ctl).length, mode: ctl.mode });
         ctl.turns.replaceChildren(welcome ? convHero(ctl) : keeperEl("p", "hint conv-empty", ctl.src.agentId ? "This subagent has no turn yet." : "No conversation yet: it appears once the session gets its first message."));
       } else {
         ctl.turns.replaceChildren(...thread);
       }
       ctl.views = views;
       if (ctl.mem) {
-        ctl.mem.pending = reconcilePending(ctl.mem.pending, data.turns, Date.now());
+        convSettlePending(ctl, Date.now());
         convTailPaint(ctl);
         convLiveTick(ctl, Date.now());
       }
@@ -672,7 +672,8 @@
         } else if (b.kind === "you") {
           // Your own words, sent into the turn: a bubble on your side.
           block = keeperEl("div", "conv-prompt mid");
-          block.appendChild(keeperEl("div", "conv-prompt-text", b.text));
+          if (b.text) block.appendChild(keeperEl("div", "conv-prompt-text", b.text));
+          if (b.images.length) block.appendChild(convPicturesEl(ctl, b.images, "A picture sent with the message"));
           return card.appendChild(block);
         } else if (b.kind === "ask") {
           block = keeperEl("div", `conv-ask${b.current ? " current" : ""}`);
@@ -2499,7 +2500,18 @@
 
     // ── The thread's end: pending, working and queued ───────────────
 
-    /// Prompts sent and not yet in the transcript, then the queued ones, each
+    /// What you sent that sits in the agent's own queue.
+    function convWaiting(ctl) {
+      return waitingView(ctl.data && ctl.data.waiting, ctl.mem && ctl.mem.silent, ctl.src.live());
+    }
+
+    function convSettlePending(ctl, now) {
+      const busy = isWorkingStatus(ctl.src.session ? ctl.src.session() : null);
+      ctl.mem.pending = reconcilePending(ctl.mem.pending, ctl.data ? ctl.data.turns : [], now, { waiting: convWaiting(ctl), busy });
+    }
+
+    /// What the agent has yet to read, prompts sent and not yet in the
+    /// transcript, then the queued ones, each
     /// rebuilt only when it changed (the live line is its own node, so a click on
     /// Cancel is never swallowed by a repaint).
     function convTailPaint(ctl) {
@@ -2507,10 +2519,11 @@
       convHeadSync(ctl);
       const queued = queuedView(queuedFor(ctl.src.sessionId));
       const until = limitHold(ctl.src.session());
-      const sig = JSON.stringify([ctl.mem.pending.map((p) => [p.id, p.late]), queued, until]);
+      const waiting = convWaiting(ctl);
+      const sig = JSON.stringify([waiting, ctl.mem.pending.map((p) => [p.id, p.late]), queued, until]);
       if (sig === ctl.tailSig) return;
       ctl.tailSig = sig;
-      const tailKeys = [...ctl.mem.pending.map((p) => `p:${p.id}`), ...queued.map((q) => `q:${q.text}`)];
+      const tailKeys = [...waiting.map((w) => `w:${w.at}`), ...ctl.mem.pending.map((p) => `p:${p.id}`), ...queued.map((q) => `q:${q.text}`)];
       const fresh = new Set(newKeys(ctl.tailSeen, tailKeys));
       ctl.tailSeen = new Set(tailKeys);
       const bubble = (cls, text, note, key) => {
@@ -2520,7 +2533,8 @@
         el.appendChild(keeperEl("div", "conv-prompt-note", note));
         return el;
       };
-      ctl.tailPending.replaceChildren(...ctl.mem.pending.map((p) => bubble("pending", p.text, p.late ? "Sent: not in the transcript yet" : "Sending…", `p:${p.id}`)));
+      const waits = waiting.map((w) => bubble("pending", w.text, "Sent: the agent reads it at its next step", `w:${w.at}`));
+      ctl.tailPending.replaceChildren(...waits, ...ctl.mem.pending.map((p) => bubble("pending", p.text, p.late ? "Sent: not in the transcript yet" : "Sending…", `p:${p.id}`)));
       const cards = queued.map((q) => {
         const el = bubble("queued", q.text, until ? `Queued: goes in at ${clockWords(until)}, once the usage limit resets` : "Queued: goes in when the session is next idle", `q:${q.text}`);
         const cancel = keeperEl("button", "act-btn small conv-cancel", "Cancel");

@@ -851,3 +851,16 @@ test("a panel on the terminal is no work: a send goes in now, and its art stays 
   assert.equal(c.openPanel([p]), p);
   assert.equal(c.openPanel([{ ...p, live: false }]), null);
 });
+
+test("a message in the agent's own queue is shown from there, and never dropped while it works", () => {
+  const t0 = 1_000_000;
+  const p = c.pendingAdd([], "also check the tests", t0);
+  const waiting = [{ at: t0 + 200, text: "also check the tests" }];
+  assert.deepEqual(c.reconcilePending(p, [], t0 + 1000, { waiting }), [], "its waiting entry shows it");
+  assert.equal(c.reconcilePending([...p, ...c.pendingAdd([], "also check the tests", t0 + 1)], [], t0 + 1000, { waiting }).length, 1, "one settles one");
+  assert.equal(c.reconcilePending(p, [], t0 + c.PENDING_DROP_MS + 1, { busy: true }).length, 1);
+  assert.deepEqual(c.reconcilePending(p, [], t0 + c.PENDING_DROP_MS + 1), []);
+  assert.deepEqual(c.waitingView(waiting, [], true), waiting);
+  assert.deepEqual(c.waitingView(waiting, [], false), [], "its queue went with its process");
+  assert.deepEqual(c.waitingView([{ at: t0, text: "/model opus" }], [{ text: "/model opus", at: t0 }], true), [], "a chip's own command");
+});

@@ -5,7 +5,7 @@
 
 use crate::application::keeper_report::{self, Seen, MAX_OUTPUT};
 use crate::application::time_words::epoch_ms;
-use crate::domain::activity::{AgentSummary, Picture, Run, RunEnd, Step, Todo};
+use crate::domain::activity::{AgentSummary, Picture, Run, RunEnd, Step, Todo, Waiting};
 use crate::domain::keeper::{Call, CallState};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -171,6 +171,8 @@ struct Parser {
     /// A slash command (a skill run, or a built-in such as /clear): a run
     /// only once the agent answers it, since a built-in never is.
     command: Option<(String, i64)>,
+    /// What you typed that sits in the agent's own queue.
+    waiting: Vec<Waiting>,
 }
 
 impl Parser {
@@ -182,6 +184,7 @@ impl Parser {
             calls: Vec::new(),
             seen: Vec::new(),
             command: None,
+            waiting: Vec::new(),
         }
     }
 
@@ -206,12 +209,17 @@ impl Parser {
             calls,
             seen,
             command,
+            waiting,
         } = self;
         let (own, caps) = (*own, *caps);
         let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
         let sidechain = v.get("isSidechain").and_then(Value::as_bool) == Some(true);
+        if kind == "queue-operation" {
+            return queue_moved(waiting, v);
+        }
         if kind == "attachment" && (own || !sidechain) {
-            if let Some(text) = typed_mid_turn(v) {
+            if let Some((text, content)) = typed_mid_turn(v) {
+                arrived(waiting, &text);
                 let at = stamp(v).unwrap_or(0);
                 if runs.is_empty() {
                     seen.push(Vec::new());
@@ -233,6 +241,11 @@ impl Parser {
                             done: "You said".into(),
                             what: clip(&first_line(&text), MAX_WHAT),
                             detail: clip(&text, caps.prompt),
+                            images: if caps.pictures {
+                                refs(v, &pictures_of(content), 0)
+                            } else {
+                                Vec::new()
+                            },
                             ..Default::default()
                         },
                         caps.steps,
@@ -316,7 +329,12 @@ impl Parser {
                 if prompt.is_empty() && has_attachment(content) {
                     prompt = "[image]".into();
                 }
+                // Typed at its prompt: nothing was queued any more.
+                if v.get("promptSource").and_then(Value::as_str) == Some("typed") {
+                    waiting.clear();
+                }
                 if let Some(cmd) = slash_command(&prompt) {
+                    arrived(waiting, &cmd);
                     *command = Some((cmd, at));
                     return;
                 }
@@ -341,6 +359,7 @@ impl Parser {
                     return;
                 }
                 *command = None;
+                arrived(waiting, &prompt);
                 let images = if caps.pictures {
                     refs(v, &pictures_of(content), 0)
                 } else {
@@ -541,12 +560,17 @@ impl Conversation {
         }
         self.effort = effort_in(&v).or(self.effort.take());
         self.mode = mode_in(&v).or(self.mode.take());
-        let pictured = !pictures_of(v.pointer("/message/content")?).is_empty();
+        let pictured = !pictures_of(pictured_content(&v)?).is_empty();
         line_key(&v).filter(|_| pictured).map(str::to_string)
     }
 
     pub fn total(&self) -> usize {
         self.parser.runs.len()
+    }
+
+    /// What you sent that the agent has not read yet, oldest first.
+    pub fn waiting(&self) -> &[Waiting] {
+        &self.parser.waiting
     }
 
     /// The newest `count` turns, oldest first.
@@ -575,6 +599,13 @@ pub fn pictures_of(content: &Value) -> Vec<(&str, &str)> {
         }
     }
     out
+}
+
+/// Where a transcript line carries pictures: its message, or what you sent
+/// mid-turn.
+fn pictured_content(v: &Value) -> Option<&Value> {
+    v.pointer("/message/content")
+        .or_else(|| v.pointer("/attachment/prompt"))
 }
 
 /// One image block's picture, when a page can show it.
@@ -664,7 +695,7 @@ pub fn picture_in(line: &str, id: &str) -> Option<(String, String)> {
     if line_key(&v)? != key {
         return None;
     }
-    let content = v.pointer("/message/content")?;
+    let content = pictured_content(&v)?;
     let (mime, data) = *pictures_of(content).get(n)?;
     Some((mime.to_string(), data.to_string()))
 }
@@ -1470,8 +1501,9 @@ fn text_of(content: &Value) -> String {
 }
 
 /// What you typed while the agent worked, which Claude Code records as a
-/// `queued_command` attachment and never as a user line.
-fn typed_mid_turn(v: &Value) -> Option<String> {
+/// `queued_command` attachment and never as a user line: its text, and the
+/// content it came in.
+fn typed_mid_turn(v: &Value) -> Option<(String, &Value)> {
     let a = v.get("attachment")?;
     let is = |k: &str, want: &str| a.pointer(k).and_then(Value::as_str) == Some(want);
     if !is("/type", "queued_command") || !is("/commandMode", "prompt") {
@@ -1480,8 +1512,48 @@ fn typed_mid_turn(v: &Value) -> Option<String> {
     if a.pointer("/origin/kind").is_some() && !is("/origin/kind", "human") {
         return None;
     }
-    let text = clean_prompt(&a.get("prompt").map(text_of).unwrap_or_default());
-    (!text.is_empty()).then_some(text)
+    let content = a.get("prompt")?;
+    let mut text = clean_prompt(&text_of(content));
+    if text.is_empty() && has_attachment(content) {
+        text = "[image]".into();
+    }
+    (!text.is_empty()).then_some((text, content))
+}
+
+/// Follow Claude Code's own queue (`queue-operation` lines). A `dequeue`
+/// does not say what it took: [`arrived`] settles it from the line it became.
+fn queue_moved(waiting: &mut Vec<Waiting>, v: &Value) {
+    let raw = v.get("content").and_then(Value::as_str).unwrap_or("");
+    let text = clean_prompt(raw);
+    match v.get("operation").and_then(Value::as_str) {
+        Some("enqueue") if !text.is_empty() && !is_notice(&text) => waiting.push(Waiting {
+            at: stamp(v).unwrap_or(0),
+            text: clip(&text, TRANSCRIPT_CAPS.prompt),
+        }),
+        Some("remove") => arrived(waiting, &text),
+        // Taken back into the input field.
+        Some("popAll") => waiting.clear(),
+        _ => {}
+    }
+}
+
+/// `text` reached the agent: what waited and is in it waits no more. Several
+/// queued messages can go in as one, each on lines of its own.
+fn arrived(waiting: &mut Vec<Waiting>, text: &str) {
+    if let Some(i) = waiting.iter().position(|w| w.text == text) {
+        waiting.remove(i);
+        return;
+    }
+    let lines = format!("\n{text}\n");
+    waiting.retain(|w| !lines.contains(&format!("\n{}\n", w.text)));
+}
+
+/// What the agent queues for itself, not a message of yours.
+fn is_notice(text: &str) -> bool {
+    ["<task-notification", "<agent-message", "<teammate-message"]
+        .iter()
+        .any(|p| text.starts_with(p))
+        || is_noise(text)
 }
 
 /// Whether a message's content carries a picture or a document.
@@ -2879,5 +2951,70 @@ mod tests {
         ] {
             assert!(!is_picture_id(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn what_waits_in_the_agents_queue_is_known_until_it_reads_it() {
+        let roots = Roots::default();
+        let op = |op: &str, content: Option<&str>| {
+            let mut v = serde_json::json!({"type":"queue-operation","operation":op,"timestamp":"2026-12-04T10:00:05Z"});
+            if let Some(c) = content {
+                v["content"] = c.into();
+            }
+            v.to_string()
+        };
+        let mut c = Conversation::new(false);
+        let waits = |c: &Conversation| -> Vec<String> {
+            c.waiting().iter().map(|w| w.text.clone()).collect()
+        };
+        c.feed(&user("2026-12-04T10:00:00Z", "go"), &roots);
+        c.feed(&op("enqueue", Some("also the tests")), &roots);
+        c.feed(&op("enqueue", Some("<task-notification>x")), &roots);
+        c.feed(&op("enqueue", Some("ok")), &roots);
+        assert_eq!(waits(&c), ["also the tests", "ok"]);
+        assert!(c.waiting()[0].at > 0);
+        // Read mid-turn: gone from the queue, a step of the turn.
+        c.feed(&op("remove", Some("also the tests")), &roots);
+        assert_eq!(waits(&c), ["ok"]);
+        // A turn that ends takes the rest; the dequeue does not say what.
+        c.feed(&op("enqueue", Some("look here")), &roots);
+        c.feed(&op("dequeue", None), &roots);
+        assert_eq!(waits(&c), ["ok", "look here"]);
+        c.feed(&user("2026-12-04T10:00:09Z", "look here"), &roots);
+        assert_eq!(waits(&c), ["ok"], "a word inside another message stays");
+        c.feed(&op("enqueue", Some("and this")), &roots);
+        c.feed(&user("2026-12-04T10:00:10Z", "ok\nand this"), &roots);
+        assert!(waits(&c).is_empty(), "sent as one");
+        // Taken back, or left by a process that died.
+        c.feed(&op("enqueue", Some("never mind")), &roots);
+        c.feed(&op("popAll", Some("never mind")), &roots);
+        assert!(waits(&c).is_empty());
+        c.feed(&op("enqueue", Some("lost")), &roots);
+        let typed = serde_json::json!({"type":"user","promptSource":"typed","timestamp":"2026-12-04T11:00:00Z",
+            "message":{"role":"user","content":"hello"}});
+        c.feed(&typed.to_string(), &roots);
+        assert!(waits(&c).is_empty());
+    }
+
+    #[test]
+    fn a_picture_sent_mid_turn_shows_even_alone() {
+        let line = serde_json::json!({"type":"attachment","uuid":"a-1","timestamp":"2026-12-04T10:00:02Z",
+            "attachment":{"type":"queued_command","commandMode":"prompt","origin":{"kind":"human"},
+                "prompt":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0K"}}]}})
+        .to_string();
+        let mut c = Conversation::new(false);
+        c.feed(&user("2026-12-04T10:00:00Z", "go"), &Roots::default());
+        assert_eq!(
+            c.feed(&line, &Roots::default()).as_deref(),
+            Some("a-1"),
+            "found by again"
+        );
+        let step = &c.newest(1)[0].steps[0];
+        assert_eq!(
+            (step.kind.as_str(), step.detail.as_str()),
+            ("you", "[image]")
+        );
+        assert_eq!(step.images[0].id, "a-1:0");
+        assert_eq!(picture_in(&line, "a-1:0").unwrap().0, "image/png");
     }
 }

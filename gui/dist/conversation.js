@@ -122,7 +122,9 @@
         blocks.push({ kind: "say", text: st.detail || st.what || "", at: st.at || 0 });
       } else if (st.kind === "you") {
         group = null;
-        blocks.push({ kind: "you", text: st.detail || st.what || "", at: st.at || 0 });
+        const images = st.images || [];
+        const text = st.detail || st.what || "";
+        blocks.push({ kind: "you", text: images.length && text === "[image]" ? "" : text, at: st.at || 0, images });
       } else if (st.kind === "ask") {
         group = null;
         blocks.push({ kind: "ask", text: st.detail || st.what || "", at: st.at || 0, current });

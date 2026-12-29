@@ -989,7 +989,11 @@ until pointed at; `syncFaceButton` in `gui/dist/app/conversation.js`). The new-s
   text of a finished turn is marked as its answer. Long prompts open folded,
   and a slash command shows as a command. A message you sent while the agent
   worked is a bubble of its own inside that turn, where it went in (Claude
-  Code records it as a `queued_command` attachment, not a user line). A
+  Code records it as a `queued_command` attachment, not a user line), with
+  its pictures. Until the agent reads it, it waits at the end of the thread,
+  wherever it was typed: the terminal, this window or the phone
+  (`Transcript.waiting`, followed from Claude Code's `queue-operation`
+  lines). A
   compaction's summary starts no turn, a picture sent alone is a turn of its
   own, and a background task's wake-up reads *A background task
   finished: …*, never its markup.
@@ -1202,7 +1206,7 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   cancelable, and goes in through the prompt queue when the session is next
   idle. A prompt that went in shows at once as a bubble until the transcript
   holds it (marked *not in the transcript yet* after 30 s, dropped after two
-  minutes; a slash command's goes after 8 s, since `/clear` or `/cost` start
+  minutes unless the agent is still working; a slash command's goes after 8 s, since `/clear` or `/cost` start
   no turn). A failed send keeps your text.
 - **Question card.** While a dialog is up, the tab reads the session's
   screen every second (`conversation_screen`). A dialog is up when the session

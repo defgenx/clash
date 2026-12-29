@@ -100,6 +100,8 @@ const FUNCTIONS = [
   "convDialog",
   "convDialogSend",
   "convTailPaint",
+  "convWaiting",
+  "convSettlePending",
   "convLiveTick",
   "convGlyphEl",
   "convGlyphSet",
@@ -156,9 +158,9 @@ function sandboxFor(opts = {}) {
   vm.runInNewContext(dist("conversation.js"), { window: win });
   vm.runInNewContext(dist("composer.js"), { window: win });
   vm.runInNewContext(dist("keepers.js"), { window: win });
+  vm.runInNewContext(dist("loader.js"), { window: win, module: undefined });
   vm.runInNewContext(dist("files.js"), { window: win, module: undefined });
   const calls = [];
-  vm.runInNewContext(dist("loader.js"), { window: win, module: undefined });
   const timers = [];
   const seen = { opened: [], subs: [], toasts: [], alerts: [], refreshed: 0 };
   const session = { id: "s1", name: "Feature work", project: "-w-app", is_running: true, status: "Waiting", agent: "claude", cwd: "/w/app", ...opts.session };

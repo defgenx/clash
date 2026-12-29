@@ -735,14 +735,23 @@
     return [...(list || []), p];
   }
 
+  /// What waits in the agent's own queue (`waiting` of a read), but for what a
+  /// chip sent; nothing once its process is gone, and its queue with it.
+  function waitingView(waiting, silent, live) {
+    if (!live) return [];
+    const hidden = (w) => (silent || []).some((s) => s.text === String(w.text || "").trim() && (w.at || 0) >= s.at - 5000 && (w.at || 0) <= s.at + SILENT_WINDOW_MS);
+    return (waiting || []).filter((w) => w && w.text && !hidden(w));
+  }
+
   /// The pending prompts the transcript does not show yet. A turn settles the
   /// oldest pending prompt it began after (a little before it, for clocks)
   /// whose text it holds — equal, or the same start when the agent appended
   /// attachments, or for a prompt that carried files the same end (the agent
   /// may record an image's path as a placeholder) — and each turn settles one.
   /// A message that went into a turn under way settles on that turn's `you`
-  /// step. Old ones are dropped.
-  function reconcilePending(pending, turns, now = Date.now()) {
+  /// step, and one in the agent's queue on its `waiting` entry. Old ones are
+  /// dropped, but not while the agent is `busy`: it may only read them later.
+  function reconcilePending(pending, turns, now = Date.now(), { waiting = [], busy = false } = {}) {
     const used = new Set();
     const keep = [];
     for (const p of pending || []) {
@@ -761,12 +770,16 @@
         }
         return hit != null;
       });
+      if (hit == null) {
+        const wi = waiting.findIndex((w, i) => !used.has(`w${i}`) && (w.at || 0) >= p.at - 5000 && holds(w.text));
+        if (wi >= 0) hit = `w${wi}`;
+      }
       if (hit != null) {
         used.add(hit);
         continue;
       }
       const command = p.text.startsWith("/");
-      if (now - p.at > (command ? PENDING_COMMAND_MS : PENDING_DROP_MS)) continue;
+      if (now - p.at > (command ? PENDING_COMMAND_MS : PENDING_DROP_MS) && (command || !busy)) continue;
       keep.push({ ...p, late: !command && now - p.at > PENDING_LATE_MS });
     }
     return keep;
@@ -1093,6 +1106,7 @@
     withoutSilent,
     weavePanels,
     pendingAdd,
+    waitingView,
     reconcilePending,
     queuedView,
     questionView,

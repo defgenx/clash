@@ -2887,6 +2887,7 @@ async fn session_turns(
         Ok(Some(clash::domain::activity::Transcript {
             turns,
             total,
+            waiting: Vec::new(),
             stamp: now,
             model: value,
             model_name: seen.map(|(_, name)| name),

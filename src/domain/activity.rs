@@ -36,7 +36,7 @@ pub struct Picture {
 #[serde(rename_all = "camelCase")]
 pub struct Step {
     pub at: i64,
-    /// `tool` | `say` | `ask` | `start`
+    /// `tool` | `say` | `ask` | `start` | `you`
     pub kind: String,
     pub doing: String,
     pub done: String,
@@ -48,7 +48,7 @@ pub struct Step {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub id: String,
     /// What the tool call answered with in pictures (a screenshot, an image
-    /// it read); a conversation only.
+    /// it read), or those sent with a `you` message; a conversation only.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<Picture>,
 }
@@ -161,6 +161,14 @@ pub struct Outcome {
     pub working: usize,
 }
 
+/// A message you sent that the agent has not read yet.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Waiting {
+    pub at: i64,
+    pub text: String,
+}
+
 /// A session's conversation, turn by turn, as the Conversation view reads it
 /// (`application::activity::Conversation`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -170,6 +178,8 @@ pub struct Transcript {
     pub turns: Vec<Run>,
     /// Every turn of the conversation.
     pub total: usize,
+    /// What you sent that waits in the agent's own queue, oldest first.
+    pub waiting: Vec<Waiting>,
     /// Changes whenever the transcript does.
     pub stamp: String,
     /// The model the session is on, when known
