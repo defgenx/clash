@@ -949,7 +949,11 @@
     return host._built;
   }
 
-  const loading = () => el("div", "r-empty", "Loading…");
+  const loading = () => {
+    const box = el("div", "r-loading");
+    box.innerHTML = loaderMarkup("Loading…");
+    return box;
+  };
   /// A workflow item's route.
   const itemPath = (item, what) => `/api/workflows/${encodeURIComponent(item.project)}/${encodeURIComponent(item.slug)}/${what}`;
   /// Why a list is empty, under an icon.
@@ -3189,7 +3193,7 @@
     }
     const item = findItem(view.key);
     if (!item) {
-      host.replaceChildren(el("div", "r-empty", data ? "That workflow item is gone." : "Loading…"));
+      host.replaceChildren(data ? el("div", "r-empty", "That workflow item is gone.") : loading());
       itemKey = "";
       return;
     }
@@ -5106,6 +5110,29 @@
   const KEYBOARD_SETTLE_MS = 500; // its slide is over
   let vvTallest = 0;
   let vvWidth = 0;
+  /// With the keyboard up, a drag nothing under the finger can follow is
+  /// dropped: iOS would slide the page, and its header, with it.
+  let pinTouch = null;
+  function pinStart(e) {
+    pinTouch = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+  }
+  function pinMove(e) {
+    if (!pinTouch || e.touches.length !== 1 || !e.cancelable) return;
+    const dx = e.touches[0].clientX - pinTouch.x;
+    const dy = e.touches[0].clientY - pinTouch.y;
+    if (Math.abs(dx) >= Math.abs(dy)) return;
+    const boxes = [];
+    for (let n = e.target; n && n !== document.body; n = n.parentElement) {
+      if (n.scrollHeight > n.clientHeight && /auto|scroll/.test(getComputedStyle(n).overflowY)) boxes.push({ top: n.scrollTop, height: n.clientHeight, full: n.scrollHeight });
+    }
+    if (!scrollsInside(boxes, dy)) e.preventDefault();
+  }
+  // Listening costs every scroll a wait for the page: only while it matters.
+  function pinPage(on) {
+    const set = on ? "addEventListener" : "removeEventListener";
+    document[set]("touchstart", pinStart, { passive: true });
+    document[set]("touchmove", pinMove, { passive: false });
+  }
   function trackKeyboard() {
     const vv = window.visualViewport;
     if (!vv) return;
@@ -5124,8 +5151,11 @@
     }
     const was = document.body.classList.contains("r-keyboard");
     document.body.classList.toggle("r-keyboard", !!frame);
+    // The keyboard is gone and the page is still slid: back to its top.
+    if (!frame && (vv.scale || 1) < 1.01 && (vv.offsetTop > 0 || window.scrollY > 0)) window.scrollTo(0, 0);
     measureBottom();
     if (was === !!frame) return;
+    pinPage(!!frame);
     requestAnimationFrame(() => {
       keepLatestInView();
       // The question card shrinks with the page: its own field stays in sight.

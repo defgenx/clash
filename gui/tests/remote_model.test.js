@@ -782,3 +782,12 @@ test("Insights is a tab a shortcut can name", () => {
   assert.equal(m.tabFromHash("#tab=insights"), "insights");
   assert.ok(m.APP_TABS.includes("insights"));
 });
+
+test("a drag is left to the page only when nothing under the finger can scroll its way", () => {
+  const box = (top) => ({ top, height: 100, full: 300 });
+  assert.ok(m.scrollsInside([box(50)], -5) && m.scrollsInside([box(50)], 5));
+  assert.ok(!m.scrollsInside([box(0)], 5), "at the top, pulled down");
+  assert.ok(!m.scrollsInside([box(200)], -5), "at the end, pushed up");
+  assert.ok(m.scrollsInside([box(0), box(50)], 5), "the box around it still can");
+  assert.ok(!m.scrollsInside([], 5));
+});

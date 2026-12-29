@@ -773,6 +773,14 @@
     return { top, height: Math.round(height), bottom: top + Math.round(height) };
   }
 
+  /// Whether a finger moving by `dy` (down is above 0) scrolls one of
+  /// `boxes`, the scrollable boxes under it: `{ top, height, full }`, their
+  /// scrollTop, clientHeight and scrollHeight. When none can move, iOS slides
+  /// the whole page instead, its header out of the screen.
+  function scrollsInside(boxes, dy) {
+    return (boxes || []).some((b) => (dy > 0 ? b.top > 0 : b.top + b.height < b.full - 1));
+  }
+
   // A bottom sheet dragged down: past a third of its height, or flicked, it
   // closes; otherwise it springs back.
   const SHEET_FLICK = 0.5; // px per ms
@@ -828,6 +836,7 @@
     remoteSuggestions,
     REMOTE_FACE_KEY,
     remoteFace,
+    scrollsInside,
     CONV_ROUTES,
     convRequest,
     deviceCaps,

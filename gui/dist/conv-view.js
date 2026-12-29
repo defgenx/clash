@@ -195,7 +195,8 @@
         });
         ctl.sizes.observe(ctl.main);
       }
-      ctl.turns.appendChild(keeperEl("p", "hint conv-empty", "Loading…"));
+      ctl.turns.innerHTML = loaderMarkup(src.agentId ? "Opening the subagent…" : "Opening the conversation…");
+      convHeadSync(ctl);
       convSyncFollow(ctl);
 
       ctl.stop = () => {
@@ -503,7 +504,8 @@
 
     /// With no turn and nothing on its way the outline, the search and the
     /// follow controls have nothing to show (`headView`): only the welcome stays.
-    /// Waits for the first read, so a loading tab does not flash bare.
+    /// Until the first read it stands as for a conversation that has turns, so
+    /// nothing comes or goes when they show.
     function convHeadSync(ctl) {
       if (!ctl.data) return;
       const v = headView({ turns: ctl.data.total || ctl.data.turns.length, pending: ctl.mem ? ctl.mem.pending.length : 0 });
@@ -2673,7 +2675,7 @@
       root.appendChild(head);
       const body = keeperEl("div", "subs-body");
       view.list = keeperEl("div", "subs-list");
-      view.list.appendChild(keeperEl("p", "hint conv-empty", "Loading…"));
+      view.list.innerHTML = loaderMarkup("Reading the subagents…", { rows: 3 });
       view.pane = keeperEl("div", "subs-detail");
       body.append(view.list, view.pane);
       root.appendChild(body);

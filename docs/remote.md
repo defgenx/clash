@@ -207,7 +207,9 @@ field and a viewport over 120 px shorter, `keyboardFrame`) sizes it: iOS can
 report a shorter viewport with the keyboard down, which would leave a band
 empty. It is read on every viewport change and again when a field takes the
 focus, since the keyboard can be up first; a zoomed page is measured as if it
-were not. In a conversation a long message scrolls in its field and a long
+were not. While it is up, a drag that nothing under the finger can scroll is
+dropped (`pinMove`, `scrollsInside`), and once it is gone a page iOS left slid
+goes back to its top: the header never leaves the screen. In a conversation a long message scrolls in its field and a long
 question in its card, so the composer always fits. Safe areas are padded, targets
 are at least 44 px, and `prefers-reduced-motion` turns the transitions off.
 A poll never moves what you are touching: a repaint waits while a finger is

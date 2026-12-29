@@ -158,6 +158,7 @@ function sandboxFor(opts = {}) {
   vm.runInNewContext(dist("keepers.js"), { window: win });
   vm.runInNewContext(dist("files.js"), { window: win, module: undefined });
   const calls = [];
+  vm.runInNewContext(dist("loader.js"), { window: win, module: undefined });
   const timers = [];
   const seen = { opened: [], subs: [], toasts: [], alerts: [], refreshed: 0 };
   const session = { id: "s1", name: "Feature work", project: "-w-app", is_running: true, status: "Waiting", agent: "claude", cwd: "/w/app", ...opts.session };
@@ -1950,4 +1951,17 @@ test("the shared view calls no global the phone page does not load", () => {
       assert.ok(!new RegExp(`(?<![\\w.])${name}\\(`).test(src), `conv-view.js calls ${name}, which only ${file} (desktop) defines`);
     }
   }
+});
+
+test("a conversation still being read shows the loader, under the head it will keep", () => {
+  const { sb, session } = sandboxFor();
+  const box = stubEl();
+  const src = { project: "", sessionId: session.id, agentId: "agent-1", title: "x", kind: "Subagent", live: () => false };
+  const ctl = sb.mountConversation(box, { ...src, tools: "hidden" });
+  assert.match(ctl.turns.innerHTML, /class="loader"/);
+  assert.ok(ctl.bar.classList.contains("hidden"), "no search bar that would leave once the turns show");
+  ctl.stop();
+  const shown = sb.mountConversation(stubEl(), { ...src, tools: "always" });
+  assert.ok(!shown.bar.classList.contains("hidden"));
+  shown.stop();
 });
