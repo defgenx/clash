@@ -209,6 +209,10 @@ test("a prompt's options become buttons, and every answer takes a second tap", (
     ["2", "2 · No", true],
   ]);
   assert.deepEqual(m.choiceButtons(null), []);
+  // Options without numbers go with the prompt they were read from.
+  assert.ok(m.choiceButtons(prompt).every((b) => !("shown" in b)));
+  const walk = { ...prompt, walk: true };
+  assert.ok(m.choiceButtons(walk).every((b) => b.shown === walk));
   // Keys that answer or interrupt confirm; moving the selection doesn't.
   const bar = Object.fromEntries(m.KEY_BAR.map((k) => [k.key, k.confirm]));
   assert.deepEqual(bar, { up: false, down: false, "shift-tab": false, enter: true, esc: true, "ctrl-c": true });

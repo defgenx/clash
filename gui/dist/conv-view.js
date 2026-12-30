@@ -274,6 +274,7 @@
       // A panel is nobody's to report either: the screen is looked at for one
       // now and then, and followed while one shows.
       const reads = !!sess && sess.is_running && !convCaps(ctl).blocked && !!convCaps(ctl).screenPanels;
+      if (!reads) convDraftSync(ctl, null);
       if (reads && convPanelDue(ctl)) convPanelFollow(ctl);
       if (asks || (reads && !ctl.following && now - (ctl.screenAt || 0) >= PANEL_POLL_MS)) convPollScreen(ctl, asks);
       if (!asks && (ctl.question || ctl.questionKey)) {
@@ -1104,7 +1105,9 @@
       ctl.crewHead.append(keeperEl("span", "keeper-run-spin"), ctl.crewLine, crewCaret);
       ctl.crewList = keeperEl("div", "conv-crew-list");
       ctl.crewEl.append(ctl.crewHead, ctl.crewList);
-      inner.append(ctl.questionEl, ctl.panelBar, ctl.crewEl);
+      ctl.draftBar = keeperEl("div", "conv-panel-bar conv-draft hidden");
+      ctl.draft = { read: "", shown: "" };
+      inner.append(ctl.questionEl, ctl.panelBar, ctl.crewEl, ctl.draftBar);
 
       const box = keeperEl("div", "conv-compose");
       ctl.compose = box;
@@ -1483,12 +1486,12 @@
       convSyncFollow(ctl);
       convTailPaint(ctl);
       try {
-        // A command may draw its answer on the terminal, not in the transcript.
-        // Where the console's panels are read by their rule, the screen is
-        // followed once it is sent; elsewhere it is read first, to tell what a
-        // built-in added.
-        const ruled = !!convCaps(ctl).screenPanels;
-        const before = slash && !ruled && builtinCommand(text, await convCommands(ctl)) ? await convScreen(ctl) : null;
+        // A command may answer on the terminal, not in the transcript: in a
+        // panel, which the screen is followed for once it is sent, or in
+        // print (`printsAnswers`), told from the screen read before it.
+        const caps = convCaps(ctl);
+        ctl.mem.panels = panelsRest(ctl.mem.panels);
+        const before = slash && caps.printsAnswers && builtinCommand(text, await convCommands(ctl)) ? await convScreen(ctl, null, true) : null;
         const r = await invoke("conversation_send", { sessionId: sid, text, when });
         ctl.sentAt = Date.now();
         // ↑ recalls the words, not the paths of files that are no longer attached.
@@ -1504,7 +1507,7 @@
         if (later || before) ctl.mem.pending = ctl.mem.pending.filter((p) => p.id !== mine);
         if (later) await refreshQueuedPrompts({ repaint: false });
         else if (before) convPanelOpen(ctl, text, before);
-        else if (slash && ruled) convPanelExpect(ctl, text, mine);
+        else if (slash && caps.screenPanels) convPanelExpect(ctl, text, mine);
         ctl.follow = true;
         convSyncFollow(ctl);
         convTailPaint(ctl);
@@ -1536,11 +1539,12 @@
     /// The session's screen; null when it cannot be read. `last`, a screen
     /// already read: the backend holds the answer until it differs from that
     /// one, SCREEN_HOLD_S at most. `early` marks the same one back at once, from
-    /// a backend that does not hold.
-    async function convScreen(ctl, last = null) {
+    /// a backend that does not hold. `above`: its lines lead with the
+    /// scrollback, for an answer longer than the screen.
+    async function convScreen(ctl, last = null, above = false) {
       const at = Date.now();
       try {
-        const screen = await invoke("conversation_screen", { sessionId: ctl.src.sessionId, after: last && last.hash, waitSecs: last ? SCREEN_HOLD_S : null });
+        const screen = await invoke("conversation_screen", { sessionId: ctl.src.sessionId, after: last && last.hash, waitSecs: last ? SCREEN_HOLD_S : null, above });
         if (!screen) return null;
         return { ...screen, early: !!last && screen.hash === last.hash && Date.now() - at < SCREEN_HOLD_S * 500 };
       } catch (e) {
@@ -1617,7 +1621,9 @@
 
     /// Follow the screen while the panel is the latest one, for PANEL_WATCH_MS
     /// at most. What it showed stays when the terminal moves on. `before` is the
-    /// screen ahead of the command.
+    /// screen ahead of the command. A command that opened a panel instead of
+    /// printing hands its card to `convPanelFollow`; one that started a turn
+    /// leaves what follows to the thread.
     async function convPanelWatch(ctl, id, before) {
       const started = Date.now();
       const panel = () => (ctl.mem.panels || []).find((p) => p.id === id);
@@ -1627,11 +1633,21 @@
         if (ctl.data) convPaint(ctl);
         convComposerSync(ctl);
       };
+      const turned = () => ((ctl.data && ctl.data.turns) || []).some((t) => (t.startedAt || 0) >= started);
       let last = before;
       for (;;) {
         const p = panel();
-        if (!p || !p.live || ctl.stopped || Date.now() - started > PANEL_WATCH_MS) break;
-        const now = await convScreen(ctl, last);
+        if (!p || !p.live || ctl.stopped || turned() || Date.now() - started > PANEL_WATCH_MS) break;
+        ctl.watching = true;
+        const now = await convScreen(ctl, last, true);
+        ctl.watching = false;
+        const opened = now && !now.prompt && Array.isArray(now.panel) && now.panel.length ? now.panel : null;
+        if (opened) {
+          const card = panel();
+          if (!card || !card.live || card.lines.length) break;
+          set({ screen: true, lines: opened });
+          return void convPanelFollow(ctl);
+        }
         await new Promise((done) => setTimeout(done, !now || now.early ? CONV_TICK_MS : SCREEN_GAP_MS));
         const cur = panel();
         if (!now || !cur || !cur.live) continue;
@@ -2300,13 +2316,48 @@
         if (ctl.stopped) return;
         if (screen && screen.mode) ctl.modeName = String(screen.mode).slice(0, 40);
         // While the screen is followed, this read may be older than the last one.
-        if (!ctl.standalone && !ctl.following) convPanelsSync(ctl, screen);
+        if (!ctl.standalone && !ctl.following && !ctl.watching) convPanelsSync(ctl, screen);
+        if (!ctl.standalone) convDraftSync(ctl, screen);
         if (asks) convQuestionSync(ctl, screen);
       } catch (e) {
         // The screen could not be read this second; the card stays as it was.
       } finally {
         ctl.screenBusy = false;
       }
+    }
+
+    /// The bar over the field for what the terminal's input box holds unsent:
+    /// a draft typed there, or messages the agent gave back when stopped.
+    function convDraftSync(ctl, screen) {
+      const before = ctl.draft.shown;
+      ctl.draft = terminalDraft(ctl.draft.read, screen);
+      const text = ctl.draft.shown;
+      if (text === before) return;
+      ctl.draftBar.classList.toggle("hidden", !text);
+      if (!text) return ctl.draftBar.replaceChildren();
+      const words = keeperEl("span", "conv-draft-text", text);
+      words.title = text;
+      const send = keeperEl("button", "act-btn small", "Send");
+      send.type = "button";
+      send.title = "Press Enter in the terminal: it goes as it is there";
+      send.onclick = () =>
+        busyButton(send, async () => {
+          try {
+            await invoke("conversation_key", { sessionId: ctl.src.sessionId, key: "enter" });
+            convDraftSync(ctl, null);
+          } catch (e) {
+            flashToast(refusal(e).text || String(e));
+          }
+        });
+      const parts = [keeperEl("span", "conv-panel-note", "In the terminal, not sent"), words, send];
+      if (ctl.src.openSession) {
+        const edit = keeperEl("button", "act-btn small", "Edit");
+        edit.type = "button";
+        edit.title = "Open the terminal, where it is typed";
+        edit.onclick = ctl.src.openSession;
+        parts.push(edit);
+      }
+      ctl.draftBar.replaceChildren(...parts);
     }
 
     /// The question a read of the screen holds, as the card shows it.
@@ -2335,7 +2386,7 @@
       const q = ctl.question;
       const head = keeperEl("div", "conv-question-head");
       head.appendChild(keeperEl("span", "conv-ask-k", "Asking you"));
-      head.appendChild(keeperEl("span", "conv-question-text", q && q.question ? q.question : q ? "Choose an option" : "A question is waiting on screen."));
+      head.appendChild(keeperEl("span", "conv-question-text", q && q.question ? q.question : q ? (q.choices.length ? "Choose an option" : "Check your answers") : "A question is waiting on screen."));
       const parts = [head];
       // A repaint rebuilds the typed option's field: its focus is given back.
       const at = document.activeElement;
@@ -2376,6 +2427,11 @@
       if (typing && ctl.typedEl) ctl.typedEl.focus();
     }
 
+    /// The tick of a checkbox option; an option that is simply picked has none.
+    function convChoiceBox(row, c) {
+      if (c.checked !== null) row.appendChild(keeperEl("span", "conv-choice-box", c.checked ? "✓" : ""));
+    }
+
     /// One option of the card: its key, its label over its description, and
     /// its tick when the question takes several.
     function convChoice(ctl, c) {
@@ -2387,7 +2443,7 @@
       body.appendChild(keeperEl("span", "conv-choice-label", c.label));
       if (c.detail) body.appendChild(keeperEl("span", "conv-choice-detail", c.detail));
       b.appendChild(body);
-      if (c.checked !== null) b.appendChild(keeperEl("span", "conv-choice-box", c.checked ? "✓" : ""));
+      convChoiceBox(b, c);
       b.onclick = () => busyButton(b, () => convAnswer(ctl, c.key));
       return b;
     }
@@ -2395,13 +2451,13 @@
     /// The option that takes an answer of your own: a field in its place. What
     /// is typed is kept on the controller, so a repaint loses nothing.
     function convTypedChoice(ctl, q, c) {
-      const row = keeperEl("div", "conv-choice typed");
+      const row = keeperEl("div", `conv-choice typed${c.checked ? " on" : ""}`);
       row.appendChild(keeperEl("kbd", "conv-choice-key", c.key));
       const input = keeperEl("input", "conv-choice-input");
       input.type = "text";
       input.placeholder = `${c.label}…`;
       input.maxLength = 2000;
-      input.value = ctl.typedDraft || "";
+      input.value = ctl.typedDraft || c.detail || "";
       const send = keeperEl("button", "act-btn small", q.multi ? "Add" : "Answer");
       send.type = "button";
       send.disabled = !input.value.trim();
@@ -2422,6 +2478,7 @@
       ctl.typedEl = input;
       row.appendChild(input);
       row.appendChild(send);
+      convChoiceBox(row, c);
       return row;
     }
 

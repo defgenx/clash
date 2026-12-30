@@ -229,6 +229,12 @@ pub trait SessionStore: Send + Sync {
     fn database_files(&self) -> Vec<PathBuf> {
         Vec::new()
     }
+    /// The conversation of `id`, or of its subagent, where it keeps no
+    /// transcript: one JSON line per message, as `activity::Conversation`
+    /// reads them.
+    fn lines(&self, _id: &str, _agent_id: Option<&str>) -> Option<Vec<serde_json::Value>> {
+        None
+    }
     /// The transcript of its subagent `agent_id`, with a `.meta.json`
     /// beside it where the CLI writes one.
     fn subagent_file(&self, _project: &str, _id: &str, _agent_id: &str) -> Option<PathBuf> {

@@ -39,9 +39,22 @@ impl KeeperHost for GuiHost<'_> {
         if self.state.prompt_queue.lock().unwrap().count(sid) > 0 {
             return Ok(false);
         }
-        crate::write_input(self.state, &mut control, sid, bytes)
-            .await
-            .map(|()| true)
+        let agent = {
+            let listed = self.state.previous.lock().unwrap();
+            listed.iter().find(|s| s.id == sid).map(|s| s.agent)
+        };
+        let aside = match agent {
+            Some(agent) => {
+                crate::ensure_connected(&mut control).await;
+                clash::infrastructure::session_ops::set_draft_aside(&mut control, sid, agent)
+                    .await
+                    .map_err(|e| e.to_string())?
+            }
+            None => Default::default(),
+        };
+        let sent = crate::write_input(self.state, &mut control, sid, bytes).await;
+        aside.bring_back(&mut control, sid).await;
+        sent.map(|()| true)
     }
 
     fn inputs(&self) -> HashMap<String, i64> {

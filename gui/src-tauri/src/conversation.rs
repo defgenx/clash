@@ -68,17 +68,19 @@ async fn live_prompt(
 /// taller than the screen is read from the scrollback too.
 async fn panel_on(session: &Session, lines: &[String]) -> Result<Vec<String>, String> {
     let console = console(session.agent);
-    let rules = console.panel_rules();
+    let Some(shape) = console.panel() else {
+        return Ok(Vec::new());
+    };
     if screen_prompt(lines, &console.dialog()).is_some() {
         return Ok(Vec::new());
     }
-    if !input::panel_starts_above(lines, rules) {
-        return Ok(input::screen_panel(lines, rules));
+    if !input::panel_starts_above(lines, shape) {
+        return Ok(input::screen_panel(lines, shape));
     }
     let above = crate::session_history(session.id.clone(), input::PANEL_ROWS_ABOVE).await?;
     Ok(input::screen_panel(
         &[above.lines(), lines.to_vec()].concat(),
-        rules,
+        shape,
     ))
 }
 
@@ -95,7 +97,7 @@ async fn leave_panel(
     control: &mut clash::infrastructure::daemon::client::DaemonClient,
     session: &Session,
 ) -> Result<(), String> {
-    if console(session.agent).panel_rules().is_empty() {
+    if console(session.agent).panel().is_none() {
         return Ok(());
     }
     let (lines, _, mut hash) = crate::watch_screen(session.id.clone(), None, 0).await?;
@@ -199,13 +201,22 @@ pub(crate) async fn send(
                     return Err(Refusal::Stopped.message());
                 }
             }
-            crate::write_input(
+            let aside = clash::infrastructure::session_ops::set_draft_aside(
+                &mut control,
+                session_id,
+                session.agent,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            let sent = crate::write_input(
                 state,
                 &mut control,
                 session_id,
                 &prompt_queue::pty_paste(&body),
             )
-            .await?;
+            .await;
+            aside.bring_back(&mut control, session_id).await;
+            sent?;
             queued
         }
         Plan::Queue | Plan::Start => {
@@ -244,11 +255,15 @@ pub(crate) struct ConversationScreen {
     /// The panel the screen holds in place of the input box, if any
     /// (`panel_on`).
     panel: Vec<String>,
+    /// What is typed in the terminal's input box and not sent, for an agent
+    /// that puts it aside while a message goes (`set_draft_aside`).
+    draft: Option<String>,
 }
 
 /// The numbered question and the panel a session shows. Read at once, or with
 /// `after` (a `hash` it answered) once the screen differs from that one,
-/// `wait_secs` at most. Refused (`foreign:`, `stopped:`) for a session whose
+/// `wait_secs` at most. `above` leads `lines` with the scrollback, for an
+/// answer longer than the screen. Refused (`foreign:`, `stopped:`) for a session whose
 /// PTY is not this clash's.
 #[tauri::command]
 pub(crate) async fn conversation_screen(
@@ -256,8 +271,10 @@ pub(crate) async fn conversation_screen(
     session_id: String,
     after: Option<String>,
     wait_secs: Option<u64>,
+    above: Option<bool>,
 ) -> Result<ConversationScreen, String> {
-    screen(&state, session_id, after, wait_secs.unwrap_or(0)).await
+    let above = above.unwrap_or(false);
+    screen(&state, session_id, after, wait_secs.unwrap_or(0), above).await
 }
 
 /// What `conversation_screen` does, for the phone's route as well.
@@ -266,19 +283,28 @@ pub(crate) async fn screen(
     session_id: String,
     after: Option<String>,
     wait_secs: u64,
+    above: bool,
 ) -> Result<ConversationScreen, String> {
     let (session, _, _) = listed(state, &session_id)?;
     input::on_pty(&session).map_err(|r| r.message())?;
     let wait = wait_secs.min(clash::application::remote::MAX_WATCH_SECS);
-    let (lines, _, hash) = crate::watch_screen(session_id, after, wait).await?;
+    let (lines, view, hash) = crate::watch_screen(session_id.clone(), after, wait).await?;
     let panel = panel_on(&session, &lines).await?;
+    let mut text = if above {
+        let room = input::PANEL_ROWS_ABOVE.saturating_sub(lines.len());
+        crate::session_history(session_id, room).await?.lines()
+    } else {
+        Vec::new()
+    };
+    text.extend_from_slice(&lines);
     let console = console(session.agent);
     Ok(ConversationScreen {
         prompt: screen_prompt(&lines, &console.dialog()),
         mode: console.mode_on_screen(&lines),
         hash,
-        lines: input::screen_text(&lines),
+        lines: input::screen_text(&text),
         panel,
+        draft: view.draft.filter(|_| console.draft_aside().is_some()),
     })
 }
 
@@ -703,6 +729,7 @@ mod tests {
             "stopGuardMs",
             "commandSources",
             "screenPanels",
+            "printsAnswers",
             "blocked",
         ] {
             assert!(v.get(field).is_some(), "{field}");

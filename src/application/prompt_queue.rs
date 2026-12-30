@@ -24,7 +24,7 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use crate::domain::entities::{Session, SessionSource, SessionStatus};
+use crate::domain::entities::{AgentKind, Session, SessionSource, SessionStatus};
 
 /// Per-session cap. A queue this deep is a script, not a follow-up, and an
 /// unbounded one would let a stuck session accumulate forever.
@@ -167,8 +167,10 @@ impl PromptQueue {
             .filter_map(|id| {
                 let text = self.take_next(&id)?;
                 let remaining = self.count(&id);
+                let agent = current.iter().find(|s| s.id == id)?.agent;
                 Some(Due {
                     session_id: id,
+                    agent,
                     text,
                     remaining,
                 })
@@ -181,6 +183,7 @@ impl PromptQueue {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Due {
     pub session_id: String,
+    pub agent: AgentKind,
     pub text: String,
     /// What is still queued for that session after it.
     pub remaining: usize,

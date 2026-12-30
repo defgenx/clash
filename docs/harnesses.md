@@ -13,7 +13,7 @@ adding a few config rows.
 | Interface | Where | What it answers |
 |---|---|---|
 | `Harness` | `src/application/harness/` (pure) | How the CLI is launched and named: its fresh and resume arguments, prompt, model, effort, tool and autonomy flags, which tool limits it enforces, its model presets and checks, its status-hook registration, its Connections rows and setup guide, its skill-template tokens, how its transcripts are named and mined, and its mark in the Conversation view (`glyph`). |
-| `AgentConsole` | `src/application/agent_console.rs` (pure, returned by `Harness::console`) | How its terminal is driven: built-in slash commands, the Shift+Enter newline, interjecting mid-turn, the stop key, the mode switch and how the screen shows it, the model and effort commands, question and dialog shapes, custom command folders. |
+| `AgentConsole` | `src/application/agent_console.rs` (pure, returned by `Harness::console`) | How its terminal is driven: built-in slash commands, the Shift+Enter newline, interjecting mid-turn, putting typed text aside, its panels and printed answers, the stop key, the mode switch and how the screen shows it, the model and effort commands, question and dialog shapes, custom command folders. |
 | `Runtime` | `src/infrastructure/harness/` (IO) | Where it lives on this machine: its settings (binary, home, lead and subagent models, each with the config key it comes from), its session store, transcripts, model catalog and labels, skills folders and their sync, the status hook's install, how its status reporting stands (`reporting`), provider keys it holds, the transcripts Insights reads, the usage its sessions recorded (`usage`: tokens, models, providers, cost — [insights.md → Usage](insights.md#usage)), and its MCP servers for the browser tools (`serves_chrome_mcp`, `mcp_state`, `add_mcp`, `remove_mcp` — [gui.md → Browser tools in every agent](gui.md#browser-tools-in-every-agent)). |
 | `SessionStore` | `src/infrastructure/harness/<agent>/` (IO, returned by `Runtime::store`) | Its sessions: listing them, which watcher events change them, their conversation, subagents and cwd. `FsBackend` holds one store per agent CLI. |
 
@@ -111,7 +111,7 @@ empty or unknown id means), `agentLabel`, `agentBadge`, `showsAgent`,
 | Session id | clash's own, passed as `--session-id` | the `--resume` file name's suffix | a title, `clash:<id>` |
 | Sessions | `~/.claude/projects/*.jsonl` | `~/.omp/agent` session buckets | `~/.hermes/state.db` (read-only) |
 | Live status | hooks via `--settings` | an `-e` extension | a plugin it loads once enabled |
-| Transcript | yes | yes | no (turns come from its messages) |
+| Transcript | yes | yes | no file: its store hands over lines built from its messages (`SessionStore::lines`) |
 | Tool limits | both lists | allow list only | neither (asked in the brief) |
 | Subagent model | `workflows.subagent_model` | `workflows.omp_subagent_model` | its own `delegation.model` |
 | Badge, mark | CC, ✻ | OMP, Ω | HM, ☿ |

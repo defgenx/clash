@@ -106,7 +106,7 @@ clash does not understand would be worse than a stale entry that does nothing.
 
 `PermissionRequest` covers permission dialogs only. A question the agent asks
 (`AskUserQuestion`) fires no event while it waits, so the daemon's screen
-detector reports `prompting` itself when a numbered dialog is on screen and no
+detector reports `prompting` itself when a dialog (numbered, or OMP's boxed list) is on screen and no
 turn runs above it (`asks_a_question`, the shape `remote::screen_prompt`
 reads). Without it a silent dialog read as `waiting`, which the prompt queue
 delivers into.

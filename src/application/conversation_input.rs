@@ -6,9 +6,9 @@
 //! rules themselves are `prompt_queue`'s: a prompt never answers a question on
 //! screen, and a queued one waits for an idle session.
 
-use crate::application::agent_console::{console, Interjection};
+use crate::application::agent_console::{console, Interjection, PanelShape};
 use crate::application::prompt_queue;
-use crate::application::remote::{actable, key_bytes, ScreenPrompt};
+use crate::application::remote::{actable, box_title, key_bytes, titled_box, ScreenPrompt};
 use crate::domain::entities::{Session, SessionSource, SessionStatus};
 
 /// The longest message the composer sends: a paste, not a file.
@@ -342,6 +342,14 @@ pub fn key_plan(
 /// a typed option when the cursor is in one (a digit is text there).
 pub fn key_writes(key: &str, live: Option<&ScreenPrompt>) -> Vec<Vec<u8>> {
     let digit = key.len() == 1 && key.bytes().all(|b| b.is_ascii_digit());
+    if let Some(p) = live.filter(|p| digit && p.walk) {
+        let at = p.choices.iter().position(|c| c.key == key);
+        let mut writes = at.map(|at| walk_to(p, at)).unwrap_or_default();
+        // Enter answers with the whole list; Space ticks one option.
+        let ticks = at.is_some_and(|at| p.choices[at].checked.is_some());
+        writes.push(if ticks { b" " } else { b"\r" }.to_vec());
+        return writes;
+    }
     let leave = digit && live.is_some_and(|p| p.editing);
     leave
         .then_some("up")
@@ -350,6 +358,18 @@ pub fn key_writes(key: &str, live: Option<&ScreenPrompt>) -> Vec<Vec<u8>> {
         .filter_map(key_bytes)
         .map(<[u8]>::to_vec)
         .collect()
+}
+
+/// The keys that move the cursor of a dialog to its option `at`.
+fn walk_to(live: &ScreenPrompt, at: usize) -> Vec<Vec<u8>> {
+    let from = live.cursor.unwrap_or(0);
+    let (key, n) = if from > at {
+        ("up", from - at)
+    } else {
+        ("down", at - from)
+    };
+    let key = key_bytes(key).unwrap_or_default();
+    vec![key.to_vec(); n]
 }
 
 /// What the question card asks of a dialog beyond picking a numbered option.
@@ -411,6 +431,18 @@ pub fn dialog_plan(
             if line.is_empty() {
                 return Err(Refusal::Empty);
             }
+            if live.walk {
+                // Typing ticks a checkbox; Enter would answer the whole list.
+                let choice = &live.choices[at];
+                let clear = (!choice.detail.is_empty()).then(|| b"\x15".to_vec());
+                let done = choice.checked.is_none().then(|| key("enter")).flatten();
+                return Ok(walk_to(live, at)
+                    .into_iter()
+                    .chain(clear)
+                    .chain([line.into_bytes()])
+                    .chain(done)
+                    .collect());
+            }
             // A ticked checkbox's digit would untick it. Where Enter
             // confirms the list, the option is ticked and Enter asks for its
             // text; elsewhere the cursor walks to it.
@@ -460,15 +492,18 @@ pub fn screen_text(lines: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// The panel a screen holds in place of the input box: the lines under the
-/// full-width rule (one of `rules`) it starts with, without the blank ones
-/// around them. Empty when there is none. `lines` may lead with scrollback,
-/// for a panel taller than the screen ([`panel_starts_above`]).
-pub fn screen_panel(lines: &[String], rules: &[char]) -> Vec<String> {
-    let Some(at) = panel_rule_at(lines, rules) else {
-        return Vec::new();
+/// The panel a screen holds in place of the input box, or over it, told by
+/// its console's `shape`, without the frame and the blank lines around it.
+/// Empty when there is none. `lines` may lead with scrollback, for a panel
+/// taller than the screen ([`panel_starts_above`]).
+pub fn screen_panel(lines: &[String], shape: PanelShape) -> Vec<String> {
+    let body = match shape {
+        PanelShape::Ruled(rules) => {
+            panel_rule_at(lines, rules).map(|at| screen_text(&lines[at + 1..]))
+        }
+        PanelShape::Boxed(sign) => boxed_panel(lines, sign).map(|rows| screen_text(&rows)),
     };
-    let body = screen_text(&lines[at + 1..]);
+    let body = body.unwrap_or_default();
     let first = body.iter().position(|l| !l.trim().is_empty());
     let last = body.iter().rposition(|l| !l.trim().is_empty());
     match (first, last) {
@@ -477,9 +512,37 @@ pub fn screen_panel(lines: &[String], rules: &[char]) -> Vec<String> {
     }
 }
 
+/// The last titled box when it is a panel: its title, then its rows.
+fn boxed_panel(lines: &[String], sign: fn(&str) -> bool) -> Option<Vec<String>> {
+    let (start, end) = titled_box(lines)?;
+    let rows = lines[start + 1..end].iter().map(|l| {
+        let row = l.trim_end();
+        let row = row.strip_suffix('│').unwrap_or(row);
+        row.trim_start().trim_start_matches(['│', '├']).trim_end()
+    });
+    let rows: Vec<&str> = rows.collect();
+    let below: Vec<&String> = lines[end + 1..]
+        .iter()
+        .filter(|l| !l.trim().is_empty())
+        .collect();
+    let on_top = below
+        .first()
+        .is_some_and(|l| l.trim_start().starts_with(INPUT_RULES))
+        && rows.iter().any(|r| sign(r.trim()));
+    (below.is_empty() || on_top).then(|| {
+        std::iter::once(box_title(&lines[start]))
+            .chain(rows)
+            .map(str::to_string)
+            .collect()
+    })
+}
+
 /// Whether the screen shows only the end of a panel: it says how to leave
-/// one, and no rule is in sight.
-pub fn panel_starts_above(lines: &[String], rules: &[char]) -> bool {
+/// one, and no rule is in sight. A box scrolls inside itself.
+pub fn panel_starts_above(lines: &[String], shape: PanelShape) -> bool {
+    let PanelShape::Ruled(rules) = shape else {
+        return false;
+    };
     !rules.is_empty()
         && !lines
             .iter()
@@ -520,7 +583,49 @@ fn closes_input_box(lines: &[String], at: usize) -> bool {
             && t.ends_with(INPUT_RULES)
     };
     let top = lines[..at].iter().rposition(edge);
-    top.is_some_and(|top| lines[top + 1].starts_with(INPUT_PROMPTS))
+    top.is_some_and(|top| text_col(&lines[top + 1]).is_some())
+}
+
+/// The column an input box's text starts at, on its first line: past the
+/// prompt and a space. Another mark may stand before the prompt (`☤ ❯ `).
+fn text_col(line: &str) -> Option<usize> {
+    let at = line
+        .chars()
+        .take(PROMPT_COLS)
+        .position(|c| INPUT_PROMPTS.contains(&c))?;
+    (at == 0 || line.chars().nth(at - 1) == Some(' ')).then_some(at + 2)
+}
+
+/// The text in the input box of a screen (`rows`, one per row), typed and not
+/// sent. The grey example an empty box shows reads the same without its
+/// colour, but leaves the cursor (row, column) at the box's start.
+pub fn input_draft(rows: &[String], cursor: (u16, u16)) -> Option<String> {
+    let at = (usize::from(cursor.0), usize::from(cursor.1));
+    let bottom = (1..rows.len())
+        .rev()
+        .find(|&i| is_rule_of(&rows[i], INPUT_RULES) && closes_input_box(rows, i))?;
+    let (top, col) = rows[..bottom]
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(i, l)| Some((i, text_col(l)?)))?;
+    if !(top..bottom).contains(&at.0) || at == (top, col) {
+        return None;
+    }
+    // Further lines are indented to the text, or not at all.
+    let further = rows[top + 1..bottom].iter().map(|l| {
+        let margin = l.chars().take_while(|c| *c == ' ').count().min(col);
+        l.chars().skip(margin).collect::<String>()
+    });
+    let lines: Vec<String> = std::iter::once(rows[top].chars().skip(col).collect())
+        .chain(further)
+        .map(|l: String| l.trim_end().to_string())
+        .collect();
+    // A last line left empty counts: a key that removes it did something.
+    lines
+        .iter()
+        .any(|l| !l.trim().is_empty())
+        .then(|| lines.join("\n"))
 }
 
 /// Whether the last lines say Esc leaves what is shown (`esc to close`), the
@@ -545,6 +650,8 @@ pub const PANEL_ROWS_ABOVE: usize = SCREEN_TEXT_LINES;
 /// with (`!`: a shell command).
 const INPUT_RULES: &[char] = &['─', '━'];
 const INPUT_PROMPTS: &[char] = &['❯', '!'];
+/// The columns a prompt is looked for in.
+const PROMPT_COLS: usize = 3;
 /// Lines at a panel's end that may say how to leave it.
 const PANEL_FOOT_LINES: usize = 4;
 const PANEL_RULE_MIN: usize = 20;
@@ -554,6 +661,44 @@ const SCREEN_TEXT_COLS: usize = 400;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_draft_is_told_from_an_empty_boxs_example_by_the_cursor() {
+        let rule = "─".repeat(60);
+        let screen = |body: &[&str]| -> Vec<String> {
+            let mut rows = vec!["● Done.".to_string(), rule.clone()];
+            rows.extend(body.iter().map(|l| l.to_string()));
+            rows.extend([rule.clone(), "  ⏵⏵ auto mode on".to_string()]);
+            rows
+        };
+        let example = screen(&["❯ Try \"fix the types\""]);
+        assert_eq!(input_draft(&example, (2, 2)), None);
+        assert_eq!(input_draft(&screen(&["❯ "]), (2, 2)), None);
+        assert_eq!(
+            input_draft(&screen(&["❯ my draft"]), (2, 10)).as_deref(),
+            Some("my draft")
+        );
+        assert_eq!(
+            input_draft(&screen(&["❯ one", "  two"]), (3, 5)).as_deref(),
+            Some("one\ntwo")
+        );
+        // Its last line emptied: the line break is still there to remove.
+        assert_eq!(
+            input_draft(&screen(&["❯ one", "  "]), (3, 2)).as_deref(),
+            Some("one\n")
+        );
+        // Hermes draws a mark before the prompt while it works, and no margin
+        // on further lines.
+        let hint = screen(&["☤ ❯ type to redirect this turn"]);
+        assert_eq!(input_draft(&hint, (2, 4)), None);
+        assert_eq!(
+            input_draft(&screen(&["☤ ❯ one", "two"]), (3, 3)).as_deref(),
+            Some("one\ntwo")
+        );
+        // The cursor is elsewhere, or no box is on screen (a panel, a dialog).
+        assert_eq!(input_draft(&screen(&["❯ my draft"]), (5, 0)), None);
+        assert_eq!(input_draft(&["❯ 1. Yes".to_string()], (0, 4)), None);
+    }
 
     /// Claude Code's question dialog, as `screen_prompt` reads it.
     fn dialog(multi: bool) -> ScreenPrompt {
@@ -691,6 +836,36 @@ mod tests {
         );
     }
 
+    /// OMP's options carry no number: the cursor goes to them.
+    #[test]
+    fn a_list_without_numbers_is_walked() {
+        let s = session(SessionStatus::Prompting, AgentKind::Omp);
+        let shown = |keys: Vec<Vec<u8>>| -> Vec<String> {
+            keys.iter()
+                .map(|k| String::from_utf8_lossy(k).replace('\x1b', "^"))
+                .collect()
+        };
+        let op = |op: &DialogOp, live: &ScreenPrompt| {
+            shown(dialog_plan(&s, op, Some(live), Some(live)).unwrap())
+        };
+        let mut live = dialog(false);
+        live.walk = true;
+        live.cursor = Some(1);
+        assert_eq!(shown(key_writes("1", Some(&live))), ["^[A", "\r"]);
+        assert_eq!(shown(key_writes("2", Some(&live))), ["\r"]);
+        assert_eq!(op(&typed("Kiwi"), &live), ["^[B", "Kiwi", "\r"]);
+        live.choices[2].detail = "Fig".into();
+        assert_eq!(op(&typed("Kiwi"), &live), ["^[B", "\u{15}", "Kiwi", "\r"]);
+        let mut many = dialog(true);
+        many.walk = true;
+        assert_eq!(shown(key_writes("2", Some(&many))), ["^[B", " "]);
+        assert_eq!(op(&typed("Kiwi"), &many), ["^[B", "^[B", "Kiwi"]);
+        assert_eq!(op(&DialogOp::Submit, &many), ["^[B", "^[B", "^[B", "\r"]);
+        // Only the confirming row is left.
+        many.choices.clear();
+        assert_eq!(op(&DialogOp::Submit, &many), ["\r"]);
+    }
+
     #[test]
     fn a_digit_leaves_a_typed_option_before_it_answers() {
         let mut live = dialog(false);
@@ -806,22 +981,15 @@ mod tests {
     #[test]
     fn mid_turn_input_follows_the_consoles_interjection() {
         for agent in ALL {
-            let takes = console(agent).interjection().is_taken();
+            assert!(console(agent).interjection().is_taken(), "{agent:?}");
             for status in [SessionStatus::Running, SessionStatus::Thinking] {
                 assert_eq!(
                     decide(&session(status, agent), None, 0, When::Now),
-                    if takes {
-                        Ok(Plan::Interject)
-                    } else {
-                        Err(Refusal::Busy)
-                    },
+                    Ok(Plan::Interject),
                     "{agent:?} {status:?}"
                 );
             }
         }
-        assert!(console(AgentKind::Claude).interjection().is_taken());
-        assert!(console(AgentKind::Hermes).interjection().is_taken());
-        assert!(!console(AgentKind::Omp).interjection().is_taken());
         // A session still starting has no prompt to type into.
         for agent in ALL {
             assert_eq!(
@@ -1112,7 +1280,7 @@ mod tests {
         .map(|l| l.to_string())
         .collect();
         assert_eq!(
-            screen_panel(&screen, &['▔']),
+            screen_panel(&screen, PanelShape::Ruled(&['▔'])),
             [
                 "  Settings  Status   Config   Usage   Stats",
                 "",
@@ -1123,15 +1291,15 @@ mod tests {
         // The input box's rule is another character; a short run is no rule.
         let idle: Vec<String> =
             ["─".repeat(60), "❯ ".into(), "─".repeat(60), "▔▔▔ x".into()].to_vec();
-        assert!(screen_panel(&idle, &['▔']).is_empty());
-        assert!(screen_panel(&screen, &[]).is_empty());
-        assert!(screen_panel(&[rule], &['▔']).is_empty());
+        assert!(screen_panel(&idle, PanelShape::Ruled(&['▔'])).is_empty());
+        assert!(screen_panel(&screen, PanelShape::Ruled(&[])).is_empty());
+        assert!(screen_panel(&[rule], PanelShape::Ruled(&['▔'])).is_empty());
     }
 
     #[test]
     fn a_panel_under_the_input_boxs_own_rule_is_told_from_the_box() {
         let own = |lines: &[&str]| lines.iter().map(|l| l.to_string()).collect::<Vec<_>>();
-        let rules = &['▔', '─'];
+        let rules = PanelShape::Ruled(&['▔', '─']);
         let rule = "─".repeat(60);
         let label = format!("{} my-name ──", "─".repeat(48));
         let open = own(&[
@@ -1167,9 +1335,47 @@ mod tests {
     }
 
     #[test]
+    fn a_boxed_panel_is_told_from_a_box_of_output() {
+        let own = |lines: &[&str]| lines.iter().map(|l| l.to_string()).collect::<Vec<_>>();
+        let rule = "─".repeat(60);
+        let of = |kind, screen: &[&str]| {
+            let shape = crate::application::agent_console::console(kind)
+                .panel()
+                .unwrap();
+            screen_panel(&own(screen), shape)
+        };
+        // In place of the input box, whatever it says.
+        let session = ["text", "╭─ Session Info ─╮", "│ Model  GLM  │", "╰───╯", ""];
+        assert_eq!(
+            of(AgentKind::Omp, &session),
+            ["Session Info", " Model  GLM"]
+        );
+        // Over it: only one that says Esc closes it.
+        let jobs = |foot| ["╭─ Jobs ─╮", foot, "╰───╯", "", &rule, "❯ ", &rule];
+        assert_eq!(
+            of(AgentKind::Omp, &jobs("│ ⎋ to close │")),
+            ["Jobs", " ⎋ to close"]
+        );
+        assert!(of(AgentKind::Omp, &jobs("│ done │")).is_empty());
+        let picker = [
+            "╭─ ⚙ Model Picker ─╮",
+            "│ ❯ OpenRouter │",
+            "╰───╯",
+            &rule,
+            "❯ ",
+            &rule,
+        ];
+        assert_eq!(
+            of(AgentKind::Hermes, &picker),
+            ["⚙ Model Picker", " ❯ OpenRouter"]
+        );
+        assert!(of(AgentKind::Hermes, &jobs("│ done │")).is_empty());
+    }
+
+    #[test]
     fn a_panel_taller_than_the_screen_is_read_from_its_rule_above() {
         let own = |lines: &[&str]| lines.iter().map(|l| l.to_string()).collect::<Vec<_>>();
-        let rules = &['▔', '─'];
+        let rules = PanelShape::Ruled(&['▔', '─']);
         let rule = "─".repeat(60);
         let above = own(&["❯ /usage", &rule, "  Usage", "  Current session"]);
         let screen = own(&["  8% used", "", "  f to fix · esc to", "  close", ""]);
@@ -1191,11 +1397,11 @@ mod tests {
         assert!(screen_panel(&[above, idle].concat(), rules).is_empty());
         // Nothing to look for above.
         assert!(!panel_starts_above(&own(&["  some text", ""]), rules));
-        assert!(!panel_starts_above(&screen, &[]));
+        assert!(!panel_starts_above(&screen, PanelShape::Ruled(&[])));
     }
 
     #[test]
-    fn a_console_command_does_not_wait_for_a_working_agent_that_takes_typing() {
+    fn a_console_command_does_not_wait_for_a_working_agent() {
         use crate::domain::entities::AgentKind;
         assert!(console_command("/usage", AgentKind::Claude));
         assert!(console_command("  /model opus", AgentKind::Claude));
@@ -1215,16 +1421,15 @@ mod tests {
         // Queued behind a question or at an idle prompt: the queue's to deliver.
         let idle = on(AgentKind::Claude, SessionStatus::Waiting);
         assert_eq!(hurry(Plan::Queue, &idle, "/usage"), Plan::Queue);
-        // OMP runs its own commands mid-turn though it takes no typing then:
-        // they are pasted and submitted now, a message still waits.
         let omp = on(AgentKind::Omp, SessionStatus::Thinking);
-        assert_eq!(hurry(Plan::Queue, &omp, "/effort high"), Plan::Paste);
-        assert_eq!(hurry(Plan::Queue, &omp, "/model opus"), Plan::Paste);
-        assert_eq!(hurry(Plan::Queue, &omp, "/usage"), Plan::Paste);
+        for command in ["/effort high", "/model opus", "/usage"] {
+            assert_eq!(hurry(Plan::Queue, &omp, command), Plan::Interject);
+        }
         assert_eq!(hurry(Plan::Queue, &omp, "fix the test"), Plan::Queue);
-        // Hermes takes neither.
+        // A command goes in as it is, not through Hermes's `/steer`.
         let hermes = on(AgentKind::Hermes, SessionStatus::Thinking);
-        assert_eq!(hurry(Plan::Queue, &hermes, "/reasoning high"), Plan::Queue);
+        assert_eq!(hurry(Plan::Queue, &hermes, "/reasoning high"), Plan::Paste);
+        assert_eq!(hurry(Plan::Queue, &hermes, "fix the test"), Plan::Queue);
         for plan in [Plan::Paste, Plan::Start] {
             assert_eq!(hurry(plan, &busy, "/usage"), plan);
         }

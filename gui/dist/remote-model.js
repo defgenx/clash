@@ -462,7 +462,9 @@
     if (!prompt || !Array.isArray(prompt.choices)) return [];
     return prompt.choices
       .filter((c) => /^[1-9]$/.test(c.key) && c.label)
-      .map((c) => ({ key: c.key, label: `${c.key} · ${c.label}`, confirm: true }));
+      // Options without numbers (`walk`) are no key of the terminal's: the
+      // desktop moves the cursor to the one this prompt showed.
+      .map((c) => ({ key: c.key, label: `${c.key} · ${c.label}`, confirm: true, ...(prompt.walk ? { shown: prompt } : {}) }));
   }
 
   /// A tap on a button: `send` when it goes now, `arm` when it waits for a
@@ -746,7 +748,7 @@
     conversation_commands: () => ({ path: "commands" }),
     edit_saved_prompt: (a) => ({ path: "prompts", body: { was: a.was, prompt: a.prompt } }),
     conversation_models: () => ({ path: "models" }),
-    conversation_screen: (a) => ({ path: `question${convQuery([["after", a.after], ["wait", a.waitSecs]])}` }),
+    conversation_screen: (a) => ({ path: `question${convQuery([["after", a.after], ["wait", a.waitSecs], ["above", a.above ? 1 : null]])}` }),
     resume_after_limit: () => ({ path: "resume-later", body: {} }),
     cancel_queued_prompt: (a) => ({ path: "queued/cancel", body: { index: a.index } }),
     get_subagent_cards: () => ({ path: "subagents" }),

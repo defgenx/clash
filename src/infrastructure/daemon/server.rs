@@ -611,6 +611,62 @@ mod tests {
         let _ = task.await;
     }
 
+    /// Text left in the input box is put aside before a message, and an empty
+    /// box is left alone: the key would bring an older text back.
+    #[tokio::test]
+    async fn a_draft_is_put_aside_before_a_message() {
+        use crate::domain::entities::AgentKind;
+        use crate::infrastructure::session_ops::set_draft_aside;
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon-aside.sock");
+        let server = Arc::new(DaemonServer::new(socket.clone()));
+        let stop = server.shutdown_handle();
+        let running = server.clone();
+        let task = tokio::spawn(async move { running.run().await });
+
+        let mut client = DaemonClient::new(socket);
+        client.connect().await.unwrap();
+        // An input box that holds a draft until it reads one key, and says
+        // so when it reads a second.
+        let script = r#"stty raw -echo; r=------------------------------; r=$(echo $r | sed 's/-/─/g')
+            box() { printf '\033[H\033[2J%s\r\n❯ %s\r\n%s\033[2;%sH' "$r" "$1" "$r" "$2"; }
+            box 'half a thought' 17; dd bs=1 count=1 2>/dev/null >/dev/null
+            box 'Try something' 3; dd bs=1 count=1 2>/dev/null >/dev/null
+            box 'pressed twice' 10; sleep 30"#;
+        client
+            .create_session(
+                "d1",
+                "/bin/sh",
+                &["-c".to_string(), script.to_string()],
+                None,
+                None,
+                30,
+                8,
+                HashMap::new(),
+                false,
+            )
+            .await
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while client.screen("d1").await.unwrap().1.draft.as_deref() != Some("half a thought") {
+            assert!(std::time::Instant::now() < deadline, "no draft read");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        for _ in 0..2 {
+            let aside = set_draft_aside(&mut client, "d1", AgentKind::Claude)
+                .await
+                .unwrap();
+            // Claude Code brings it back by itself: no further key.
+            aside.bring_back(&mut client, "d1").await;
+            let (lines, view) = client.screen("d1").await.unwrap();
+            assert_eq!(view.draft, None);
+            assert!(lines.iter().any(|l| l == "❯ Try something"), "{lines:?}");
+        }
+
+        stop.notify_one();
+        let _ = task.await;
+    }
+
     /// The screen request answers with the visible rows only; what scrolled
     /// off them comes back through the history request.
     #[tokio::test]

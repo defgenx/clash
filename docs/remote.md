@@ -311,8 +311,10 @@ the inbox or the Sessions tab:
 - **A dock at the bottom**, within thumb reach, in the page's flow — it never
   covers the screen, and it rides on the phone keyboard while that is open:
   - **The prompt on screen**, when there is one — a permission dialog, a
-    numbered question — as a sheet of big buttons, one per option (`1 Yes`,
-    `2 Yes, and don't ask again…`, `3 No…`), under the question. The phone
+    question — as a sheet of big buttons, one per option (`1 Yes`,
+    `2 Yes, and don't ask again…`, `3 No…`), under the question. Options the
+    terminal does not number (OMP) go through `/conv-key`, which walks the
+    cursor to the one shown. The phone
     vibrates when a prompt appears. With the keyboard up the sheet folds to
     one row of numbered answers, so the screen and the composer keep the room.
   - **A key strip**: ↑ ↓ ⇧⇥ to move a selection, ⏎ Enter, Esc, ⌃C. A key
@@ -1162,7 +1164,7 @@ clash too ([Cloudflare Tunnel](#cloudflare-tunnel)).
 | `POST /api/sessions/{id}/prompts` | token + actions | `{ was, prompt: { name, text } \| null }` → 204: save, rename or delete a saved prompt; 409 with the reason when refused |
 | `GET /api/sessions/{id}/commands` | token + actions | `[{ name, description, source, text? }]` (`name` without the slash): the `/` menu of the session's agent (built-ins, skills, custom commands) |
 | `GET /api/sessions/{id}/models` | token + actions | `[{ value, label, detail, group }]`: the models the session's agent can be switched to with its model command (`caps.modelSwitch`); empty where the agent has none |
-| `GET /api/sessions/{id}/question` | token + actions | `{ prompt, hash, mode, lines, panel }`: the numbered question on the session's screen now (`null` when none), the screen's text (`lines`, bounded) and the panel it holds in place of the input box (`panel`, empty when none), which the view reads to keep a built-in command's answer; `foreign:` or `stopped:` is 409. Held with `?after=<hash>&wait=<s>` like `/screen`, on the same 16 slots |
+| `GET /api/sessions/{id}/question` | token + actions | `{ prompt, hash, mode, lines, panel }`: the numbered question on the session's screen now (`null` when none), the screen's text (`lines`, bounded) and the panel it holds in place of the input box (`panel`, empty when none), which the view reads to keep a built-in command's answer; `foreign:` or `stopped:` is 409. `?above=1` leads `lines` with the scrollback. Held with `?after=<hash>&wait=<s>` like `/screen`, on the same 16 slots |
 | `GET /api/sessions/{id}/queued` | token + actions | `{ queued: ["…"] }`: the follow-ups waiting for this session, oldest first |
 | `POST /api/sessions/{id}/queued/cancel` | token + actions | `{ "index": 0 }` → `{ queued }`, the count left; a position a delivery has moved is 409 |
 | `POST /api/sessions/{id}/upload?name=<file name>` | token + actions | the file's bytes as the body (up to 25 MB, 120 s to arrive; every other body is 64 KB, 10 s) → `{ path }`: kept under `<clash data>/drops/` with the name reduced to `[A-Za-z0-9._-]`, as a file dropped on the desktop is (`drops::save_dropped_file`). The Conversation composer attaches pasted or picked files this way and sends their paths ahead of the message; its thumbnail of the file is a `blob:` image, which the page's `img-src` allows. An empty body is 400 |
@@ -1205,7 +1207,7 @@ the GUI's own refresh.
   (`open_pairing`, `try_code`), the address a device opens (`page_url`,
   `parse_origin`), the device and peer lists,
   `InstanceStatus`, `needs_you`, the named keys `key_bytes`,
-  `screen_prompt`, which finds a numbered prompt's options on a screen (only with a dialog's shape: the agent's selection marker or a question line above, never a plain numbered list), the
+  `screen_prompt`, which finds a numbered prompt's options on a screen (only with a dialog's shape: the agent's selection marker or a question line above, never a plain numbered list; OMP's boxed lists carry no number and are numbered by place), the
   state fingerprint and heartbeat rule (`state_hash`, `heartbeat_due`), a
   composer message's bytes (`typed_input`), and what a device may read of a
   team preset and send to start one (`team_card`, `team_start`)).

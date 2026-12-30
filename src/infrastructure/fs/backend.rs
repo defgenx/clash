@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use crate::domain::entities::{AgentKind, ConversationMessage, ScratchNote, Session, Subagent};
 use crate::domain::error::Result;
 use crate::domain::ports::DataRepository;
+use crate::infrastructure::activity::Source;
 use crate::infrastructure::fs::atomic::write_atomic;
 use crate::infrastructure::harness::{self, SessionStore};
 
@@ -279,6 +280,24 @@ impl FsBackend {
     ) -> Option<PathBuf> {
         self.owner(project, session_id)?
             .subagent_file(project, session_id, agent_id)
+    }
+
+    /// Where session `id`'s conversation, or its subagent's, is read from.
+    pub fn conversation_source(
+        &self,
+        project: &str,
+        id: &str,
+        agent_id: Option<&str>,
+    ) -> Option<Source> {
+        let store = self.owner(project, id)?;
+        let file = match agent_id {
+            Some(agent) => store.subagent_file(project, id, agent),
+            None => store.transcript(project, id),
+        };
+        match file {
+            Some(file) => file.is_file().then_some(Source::File(file)),
+            None => store.lines(id, agent_id).map(Source::Lines),
+        }
     }
 
     /// The model a session runs on now, where only its store says

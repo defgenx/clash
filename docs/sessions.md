@@ -30,7 +30,7 @@ clash detects session status through three layers (in priority order):
    reasons, timing).
 
 The daemon's reading (`detect_claude_status` in
-`src/infrastructure/daemon/session.rs`) takes a numbered dialog first, then
+`src/infrastructure/daemon/session.rs`) takes a dialog first, then
 the agent's **input box**: a rule, then the `❯` line, with no turn running.
 At the box a session is waiting, whatever its status line redraws. OMP's
 clock ticks every second, and output alone would otherwise read as work. The

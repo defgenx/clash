@@ -612,6 +612,8 @@
 
   const PANEL_LINES = 120;
   const PANELS_KEPT = 12;
+  /// A command's own echo, with the prompt mark before it.
+  const PANEL_ECHO = /^\s*[❯›>]\s*\/\S/;
   /// Nothing but frame characters and a prompt mark.
   const PANEL_EDGE = /^[\s─━▔▁═│┃╭╮╰╯┌┐└┘❯›>]*$/;
   /// A row of nothing but braille art: Claude Code animates one over a panel.
@@ -640,11 +642,11 @@
       // Past what the command drew, a rule opens the input box.
       if (content && isRule(k)) break;
       if (old) continue;
-      if (!blank && !PANEL_EDGE.test(k)) content = true;
+      if (!blank && !PANEL_EDGE.test(k) && !PANEL_ECHO.test(k)) content = true;
       out.push(k);
     }
     while (out.length && PANEL_EDGE.test(out[0])) out.shift();
-    if (out.length && /^\s*[❯›>]\s*\/\S/.test(out[0])) out.shift();
+    if (out.length && PANEL_ECHO.test(out[0])) out.shift();
     while (out.length && PANEL_EDGE.test(out[0])) out.shift();
     while (out.length && PANEL_EDGE.test(out[out.length - 1])) out.pop();
     return content ? out.slice(0, PANEL_LINES) : [];
@@ -657,6 +659,12 @@
     const panel = { id: `${now}:${(list || []).length}`, text: String(text || "").trim(), after: after || "", at: now, lines: [], live: true };
     const kept = (list || []).map((p) => (p.live ? { ...p, live: false } : p));
     return { panel, list: [...kept, panel].slice(-PANELS_KEPT) };
+  }
+
+  /// The panels once another message is sent: what a command printed is all
+  /// there; one the terminal holds is still followed.
+  function panelsRest(panels) {
+    return (panels || []).map((p) => (p.live && !p.screen ? { ...p, live: false } : p));
   }
 
   /// The panels once the transcript has moved on. A panel read by diffing
@@ -735,6 +743,13 @@
     return [...(list || []), p];
   }
 
+  /// What the terminal's input box holds, once two reads in a row found it: a
+  /// message on its way in passes through that box. `read` is the last one.
+  function terminalDraft(read, screen) {
+    const text = String((screen && screen.draft) || "");
+    return { read: text, shown: text && text === read ? text : "" };
+  }
+
   /// What waits in the agent's own queue (`waiting` of a read), but for what a
   /// chip sent; nothing once its process is gone, and its queue with it.
   function waitingView(waiting, silent, live) {
@@ -810,8 +825,9 @@
         typed: !!c.typed,
       }))
       .sort((a, b) => Number(a.key) - Number(b.key));
-    if (!choices.length) return null;
-    const range = choices.length > 1 ? `${choices[0].key}–${choices[choices.length - 1].key}` : choices[0].key;
+    // Every question answered: only the row that sends them is left.
+    if (!choices.length && !p.action) return null;
+    const range = !choices.length ? "" : choices.length > 1 ? `${choices[0].key}–${choices[choices.length - 1].key}` : choices[0].key;
     return {
       question: String(p.question || "").slice(0, 400),
       about: String(p.about || "").slice(0, 600),
@@ -840,7 +856,7 @@
   /// What the card says about answering by key, from the same rule: digits
   /// answer while the keyboard is on the card and not in a field.
   function questionHint(view, { inField = false } = {}) {
-    if (!view) return "";
+    if (!view || !view.choices.length) return "";
     if (view.multi) {
       const then = view.action ? `then ${view.action}` : "then confirm";
       return inField ? `Tick what applies, ${then}` : `Press ${view.range} to tick, ${then}`;
@@ -1097,6 +1113,7 @@
     builtinCommand,
     panelLines,
     panelAdd,
+    panelsRest,
     panelsSettle,
     panelView,
     openPanel,
@@ -1106,6 +1123,7 @@
     withoutSilent,
     weavePanels,
     pendingAdd,
+    terminalDraft,
     waitingView,
     reconcilePending,
     queuedView,

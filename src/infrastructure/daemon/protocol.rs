@@ -156,6 +156,10 @@ pub struct ScreenView {
     pub cursor: (u16, u16),
     #[serde(default)]
     pub cursor_hidden: bool,
+    /// Text typed in the agent's input box and not sent
+    /// (`conversation_input::input_draft`).
+    #[serde(default)]
+    pub draft: Option<String>,
     /// How the app on screen wants mouse reports (`sgr`, `utf8`, `x10`),
     /// empty when it reads no mouse. Such an app scrolls itself: a device
     /// sends it the wheel (`application::remote::wheel_bytes`).

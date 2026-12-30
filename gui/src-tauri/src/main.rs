@@ -2732,7 +2732,7 @@ struct SessionTurns {
 /// The newest `count` turns of a session's conversation, or of one of its
 /// subagents (`agent_id`); only `caps` when its `stamp` is still `stamp`,
 /// after holding the read up to `wait_ms` for it to change. A session with
-/// no transcript file (Hermes) is read from its messages.
+/// no transcript file (Hermes) is read from its store.
 #[tauri::command]
 async fn get_session_turns(
     app: tauri::AppHandle,
@@ -2816,8 +2816,7 @@ async fn session_turns(
     stamp: Option<String>,
     wait_ms: u64,
 ) -> Result<SessionTurns, String> {
-    use clash::application::activity::{self as rules, Roots};
-    use clash::domain::ports::DataRepository;
+    use clash::application::activity::Roots;
     use clash::infrastructure::activity as io;
     if let (Some(held), true) = (stamp.as_deref(), wait_ms > 0) {
         wait_for_turns(
@@ -2854,45 +2853,40 @@ async fn session_turns(
                 count,
             )));
         }
-        if agent_id.is_some() {
-            return Err("this subagent's transcript is gone".into());
-        }
         // Before the messages are read: a write meanwhile then shows as a
         // change to the next held read.
         let written = io::files_stamp(&state.backend.database_files(&session_id));
-        let mut messages = Vec::new();
-        for proj in &candidates {
-            messages = state
-                .backend
-                .load_conversation(proj, &session_id)
-                .map_err(|e| e.to_string())?;
-            if !messages.is_empty() {
-                break;
+        let lines = candidates.iter().find_map(|proj| {
+            let source =
+                state
+                    .backend
+                    .conversation_source(proj, &session_id, agent_id.as_deref())?;
+            match source {
+                io::Source::Lines(lines) => Some(lines),
+                io::Source::File(_) => None,
             }
+        });
+        if lines.is_none() && agent_id.is_some() {
+            return Err("this subagent's transcript is gone".into());
         }
-        let pairs: Vec<(String, String)> = messages.into_iter().map(|m| (m.role, m.text)).collect();
+        let lines = lines.unwrap_or_default();
         // A model switch the store alone records is part of the stamp.
         let seen = state.backend.live_model(&session_id);
-        let value = seen.as_ref().map(|(value, _)| value.clone());
         let now = format!(
             "m{}:{}:{}.{written}",
-            pairs.len(),
-            pairs.last().map_or(0, |(_, t)| t.len()),
-            stamp_of(value.as_deref().unwrap_or(""))
+            lines.len(),
+            stamp_of(&lines.last().map(ToString::to_string).unwrap_or_default()),
+            stamp_of(seen.as_ref().map_or("", |(value, _)| value))
         );
         if stamp.as_deref() == Some(now.as_str()) {
             return Ok(None);
         }
-        let (turns, total) = rules::newest_turns(rules::turns_from_messages(&pairs), count);
+        let read = io::transcript_of(&lines, &roots, agent_id.is_some(), count, now);
+        let (model, model_name) = seen.unzip();
         Ok(Some(clash::domain::activity::Transcript {
-            turns,
-            total,
-            waiting: Vec::new(),
-            stamp: now,
-            model: value,
-            model_name: seen.map(|(_, name)| name),
-            effort: None,
-            mode: None,
+            model: model.or(read.model),
+            model_name: model_name.or(read.model_name),
+            ..read
         }))
     })
     .await?;
@@ -3100,14 +3094,17 @@ async fn subagent_cards(
                 cwd: &cwd,
                 user: &user,
             };
-            let files: Vec<_> = subs
+            let read: Vec<_> = subs
                 .into_iter()
                 .filter_map(|sub| {
-                    let file = state.backend.subagent_file(&proj, &conversation, &sub.id)?;
-                    Some((sub, file))
+                    let source =
+                        state
+                            .backend
+                            .conversation_source(&proj, &conversation, Some(&sub.id))?;
+                    Some((sub, source))
                 })
                 .collect();
-            let mut cards = clash::infrastructure::activity::agent_summaries(&files, &roots);
+            let mut cards = clash::infrastructure::activity::agent_summaries(&read, &roots);
             cards.sort_by(|a, b| b.started_at.cmp(&a.started_at).then(a.id.cmp(&b.id)));
             return Ok(cards);
         }

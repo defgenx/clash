@@ -132,6 +132,37 @@ impl Interjection {
     }
 }
 
+/// How a panel that takes the keyboard from the input box (settings, a model
+/// picker) is told apart, for `conversation_input::screen_panel`.
+#[derive(Debug, Clone, Copy)]
+pub enum PanelShape {
+    /// Drawn under a full-width rule of one of these characters.
+    Ruled(&'static [char]),
+    /// Drawn in a titled box (`╭─ Settings ─╮ … ╰─╯`): one no input box
+    /// follows, or one holding a row this recognises.
+    Boxed(fn(&str) -> bool),
+}
+
+/// How the text typed in the agent's input box is put aside while clash sends
+/// a message (`session_ops::set_draft_aside`).
+#[derive(Debug, Clone, Copy)]
+pub struct DraftAside {
+    /// The keys that clear the box, in order, each pressed for as long as it
+    /// leaves less text.
+    pub put: &'static [&'static [u8]],
+    /// What brings the text back once the message went; `None` for an agent
+    /// that does it by itself.
+    pub back: Option<DraftBack>,
+}
+
+/// The key that brings a draft back, and whether the screen says it would
+/// bring back that one text and nothing else.
+#[derive(Debug, Clone, Copy)]
+pub struct DraftBack {
+    pub key: &'static [u8],
+    pub ready: fn(&[String]) -> bool,
+}
+
 /// What the frontend may offer for a session of one agent
 /// (`caps` on `get_session_turns`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -155,8 +186,10 @@ pub struct Capabilities {
     pub stop_guard_ms: Option<u64>,
     /// The `source`s its `/` menu can hold.
     pub command_sources: Vec<&'static str>,
-    /// Its panels are read off the screen by their rule (`panel_rules`).
+    /// Its panels are read off the screen (`AgentConsole::panel`).
     pub screen_panels: bool,
+    /// Its commands print on the terminal what no transcript records.
+    pub prints_answers: bool,
 }
 
 pub trait AgentConsole: Sync {
@@ -191,11 +224,21 @@ pub trait AgentConsole: Sync {
         &['❯']
     }
 
-    /// The characters of the full-width rule the agent draws above a panel
-    /// that takes the place of its input box (settings, usage, a picker), for
-    /// `conversation_input::screen_panel`. Empty where no such rule exists.
-    fn panel_rules(&self) -> &'static [char] {
-        &[]
+    /// How its panels are told from its input box. `None`: it has none.
+    fn panel(&self) -> Option<PanelShape> {
+        None
+    }
+
+    /// Whether its commands answer on the terminal only, below the
+    /// conversation, so that the screen is read for what they added.
+    fn prints_answers(&self) -> bool {
+        true
+    }
+
+    /// How the text in its input box is put aside while a message goes.
+    /// Without it, a message lands after that text.
+    fn draft_aside(&self) -> Option<DraftAside> {
+        None
     }
 
     /// How the agent draws its dialogs, for `remote::screen_prompt`.
@@ -275,7 +318,8 @@ pub trait AgentConsole: Sync {
             stop_key: self.stop_key(),
             stop_guard_ms: self.stop_guard_ms(),
             command_sources,
-            screen_panels: !self.panel_rules().is_empty(),
+            screen_panels: self.panel().is_some(),
+            prints_answers: self.prints_answers(),
         }
     }
 }
@@ -459,8 +503,6 @@ mod tests {
                 .command_folders(Path::new("/c"), "/w")
                 .is_empty());
         }
-        assert!(!console(AgentKind::Omp).capabilities().interject);
-        assert!(console(AgentKind::Hermes).capabilities().interject);
         assert_eq!(
             console(AgentKind::Hermes).capabilities().interject_via,
             Some("command")
@@ -469,7 +511,10 @@ mod tests {
             console(AgentKind::Claude).capabilities().interject_via,
             Some("type")
         );
-        assert_eq!(console(AgentKind::Omp).capabilities().interject_via, None);
+        assert_eq!(
+            console(AgentKind::Omp).capabilities().interject_via,
+            Some("type")
+        );
         // Only Hermes exits on a second Ctrl+C.
         for kind in ALL {
             assert_eq!(
@@ -515,6 +560,8 @@ mod tests {
             "stopKey",
             "stopGuardMs",
             "commandSources",
+            "screenPanels",
+            "printsAnswers",
         ] {
             assert!(v.get(field).is_some(), "{field}");
         }
@@ -532,7 +579,18 @@ mod tests {
             console(AgentKind::Hermes).interjection().apply("hi"),
             Some("/steer hi".into())
         );
-        assert_eq!(console(AgentKind::Omp).interjection(), Interjection::Never);
+    }
+
+    /// What every agent's terminal offers, its conversation offers too.
+    #[test]
+    fn every_console_takes_a_message_mid_turn_and_keeps_your_draft() {
+        for kind in ALL {
+            let c = console(kind);
+            assert!(c.interjection().is_taken(), "{kind:?}");
+            assert!(c.commands_mid_turn(), "{kind:?}");
+            assert!(c.capabilities().screen_panels, "{kind:?}");
+            assert!(!c.draft_aside().unwrap().put.is_empty(), "{kind:?}");
+        }
     }
 
     #[test]

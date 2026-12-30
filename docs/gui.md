@@ -1079,8 +1079,13 @@ until pointed at; `syncFaceButton` in `gui/dist/app/conversation.js`). The new-s
   own in the turn, never folded: one row per subagent with how it stands
   (starting, working, finished, failed, stopped), its description, type and
   model, the line it is on and its tool calls and time. A row is linked to
-  its subagent by the call's id, which the subagent's `.meta.json` records as
-  `toolUseId`, and a click opens it. While one works the cards are read again
+  its subagent by the call's id (`Subagent.tool_use_id`), and a click opens it.
+  Claude Code's `.meta.json` records that id as `toolUseId`. OMP names a
+  subagent's file after the call's `name`, or after the id its result lists
+  (`omp::started_subagents`). Hermes runs one as a session of its own, whose id
+  the `delegate_task` result carries (`hermes::delegated`). A call that starts
+  several has a row for each (`<call id>`, `<call id>#1`…,
+  `activity::subagent_call_id`). While one works the cards are read again
   every 3 s (`CARDS_EVERY_MS`) even though the session's own transcript stands
   still (the held read then lasts half that), so a subagent that
   works on after its turn ended still shows: the head then says *A subagent
@@ -1094,8 +1099,12 @@ until pointed at; `syncFaceButton` in `gui/dist/app/conversation.js`). The new-s
   is read in full beside the list, with the same turn view. Below 900 px the
   list stacks above it.
 
-Hermes keeps no transcript file, so its conversation is built from its
-messages: one turn per prompt, with no tool calls (`turns_from_messages`).
+Hermes keeps no transcript file. Its store hands its messages over as
+transcript lines (`SessionStore::lines`, built by the pure
+`hermes::transcript_lines`), so its turns carry the same tool calls, results,
+edits, plans, subagents and messages sent mid-turn as the others'. A command
+that ended in the background, a job, a daemon or a delegation, shows as
+*Heard from* in the turn at work, else as a run of its own.
 
 The pieces:
 
@@ -1176,8 +1185,8 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   label (`primaryAction`):
   - idle at its prompt: **Send** (an arrow);
   - working: with text in the field, **Send** where the agent takes typed text
-    mid-turn (Claude Code: the message goes in now, as typing in its terminal
-    does, and the agent reads it at its next step) and **Queue** elsewhere; a
+    mid-turn (Claude Code and OMP: the message goes in now, as typing in the
+    terminal does, and the agent reads it at its next step) and **Queue** elsewhere; a
     square **Stop** while it is empty (it sends the agent's interrupt key, `stopTitle`; where a second
     press would exit the agent, Stop stays disabled for the guard window the
     backend reports). Enter in an
@@ -1187,7 +1196,7 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
     started. With a draft typed, a small **Stop** beside the button keeps the
     interrupt reachable, and Esc in an empty field sends it too (`stopControl`
     decides all three). The other choice sits beside it while there is text
-    (⌥↵): **Queue** on Claude Code, which holds the message until the session
+    (⌥↵): **Queue** on Claude Code and OMP, which holds the message until the session
     is idle, and **Interject now** on Hermes, which sends it into the turn
     under way through `/steer` (`sendMode`, `altTitle`);
   - stashed or ended: **Resume and send**, which wakes the session with your
@@ -1199,9 +1208,9 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   the CLI, not the agent, so it never waits for the turn to end where the
   console runs its commands mid-turn (`AgentConsole::commands_mid_turn`):
   `conversation_input::hurry` sends it at once, as the terminal does, instead
-  of queueing it — typed on Claude Code, pasted and submitted on OMP, whose
-  editor runs a built-in command on submit even while it works (its model and
-  effort switches count, listed or not). Hermes queues it.
+  of queueing it — typed on Claude Code, pasted and submitted on OMP and
+  Hermes, whose editors run a built-in command on submit even while they work
+  (the model and effort switches count, listed or not).
   A queued prompt waits at the end of the thread as a dashed bubble,
   cancelable, and goes in through the prompt queue when the session is next
   idle. A prompt that went in shows at once as a bubble until the transcript
@@ -1238,7 +1247,10 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   `▸ question`, the options with the ticks before the numbers in a
   multi-select, an *Other* row that takes text (known by its word in every
   language Hermes ships) — and its dangerous-command approval as a numbered
-  list; the card reads both:
+  list; the card reads both. OMP's questions and permissions are boxes whose
+  options carry no number (`╭─ Ask ─`, `❯ ○ Red`, `☐ Apple`;
+  `DialogShape::listed`): the card numbers them by their place, and the prompt
+  says `walk`, for keys that move the cursor there first (`walk_to`):
 
   | On screen | On the card | What is written |
   |---|---|---|
@@ -1247,7 +1259,10 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   | The option that takes text (*Type something…*, Hermes' *Other*) | A field with *Answer* (*Add* in a checkbox list); Enter sends | Its digit, the text as one line, Enter. A ticked one is reached with the arrows instead: its digit would untick it. In a list Enter confirms (Hermes): ticked if it is not, Enter, the text, Enter |
   | The row under a checkbox list (*Submit*, *Next*) | A primary button with that label | ↓ from the cursor to that row, Enter |
   | A checkbox list with no such row (Hermes) | *Submit* | Enter |
-  | Several questions (`←/→ to switch`) | *‹ Back*, and *Next ›* when no row confirms | ← or → |
+  | An option without a number (OMP) | The same button, numbered by its place | ↑ or ↓ to it, then Enter, or Space on a checkbox |
+  | OMP's *Other* | The same field, holding what was typed there | ↑ or ↓ to it, Ctrl+U if it holds text, the text, Enter (none in a checkbox list: typing ticks it) |
+  | Several questions (`←/→ to switch`, OMP's `1 of 2 answered`) | *‹ Back*, and *Next ›* when no row confirms | ← or → |
+  | Every question answered, only *Submit* left (OMP) | Its answers, then *Submit* | Enter |
   | The review step (*Submit answers* / *Cancel*) | Its answers, then the two buttons | Its digit |
 
   Everything but a plain digit is one command, `conversation_dialog(sessionId,
@@ -1281,8 +1296,8 @@ section of `gui/dist/app/conversation.js` wires it (`gui/tests/conversation_smok
   composer reads as the backend reports it (the `caps` of every
   `get_session_turns` reply) and never
   mirrors: whether it takes a prompt while it works and how (`interjectVia` is
-  `type` for Claude Code, where ↵ then sends into the turn, `command` for
-  Hermes's `/steer`, behind *Interject now*, none for OMP), a
+  `type` for Claude Code and OMP, where ↵ then sends into the turn, `command`
+  for Hermes's `/steer`, behind *Interject now*),
   what switches its mode (`mode`, the **mode chip** in the toolbar: a key or a
   command, and the `chord` that runs it from the field — Claude Code's
   Shift+Tab cycles its modes, OMP's Alt+Shift+P toggles plan mode, and Hermes'
@@ -1435,6 +1450,19 @@ inside the text cannot end the paste.
   input box, or its status hook reported the turn over after its transcript's
   last write) — never over a question, and it is lost, not retried, if its
   write fails.
+- **Text left in the terminal's input box is never sent with yours.** A draft
+  typed there, or the waiting messages Claude Code gives back when it is
+  stopped, is put aside before anything is pasted (`set_draft_aside`, for the
+  composer, the queue and keepers' calls), and is back in the box once the
+  message has left it (`Aside::bring_back`). `AgentConsole::draft_aside` says
+  how: Claude Code's Ctrl+S, which it undoes by itself; Hermes's Ctrl+S,
+  pressed again on the empty box, only while it holds one stashed text (with
+  several it opens a list); OMP's Ctrl+U and Ctrl+K, which cut line by line,
+  then Ctrl+Y. The daemon finds the draft by the box's shape and the cursor
+  (`input_draft`, `ScreenView.draft`), since the grey example of an empty box
+  reads the same.
+  The conversation shows it over the field, with *Send* (Enter in the
+  terminal) and *Edit* (the terminal), once two reads in a row found it.
 - **Sending feels instant.** The message leaves the field and shows as
   *Sending…* the moment you press Enter, and comes back to the field if the
   send is refused; a held read goes out with the send (`convHold`, see
@@ -1496,7 +1524,7 @@ inside the text cannot end the paste.
   `truncated`, `stamp` and `model`, as `caps` (`null` when the session is not
   listed): `{ label, interject, interjectVia: "type" | "command" | null,
   mode: { key, label, title } | null, stopKey, stopGuardMs: number | null,
-  commandSources, blocked: "foreign" | "stopped" | null }`. The composer drives
+  screenPanels, printsAnswers, commandSources, blocked: "foreign" | "stopped" | null }`. The composer drives
   its controls from it and holds no per-agent behaviour of its own. `blocked`
   is session state (a take-over or a resume changes it with no transcript
   write), so a reply for a current stamp carries `{ caps }` and no `turns`;
@@ -1514,10 +1542,14 @@ inside the text cannot end the paste.
     count a command as a run. It survives a restart, like every turn.
   - *The screen.* A panel the CLI draws on the terminal and writes nowhere
     (`/usage`, `/status`, `/config`, `/mcp`, `/help`) is read off the screen,
-    one of two ways, chosen by the console (`AgentConsole::panel_rules`, told
-    to the view as `caps.screenPanels`):
-    - *By its rule* (Claude Code). Every panel that takes the place of the
-      input box stands under a full-width rule: the `─` its input box is
+    one of two ways, chosen by the console (`AgentConsole::panel` and
+    `prints_answers`, told to the view as `caps.screenPanels` and
+    `caps.printsAnswers`):
+    - *By its shape* (`PanelShape`), for a panel that takes the keyboard. OMP
+      and Hermes draw theirs in a titled box: in place of the input box, or
+      over it when it says Esc closes it (OMP's `⎋ to close`) or marks a row
+      (Hermes's `❯`), which a box of tool output does not. Claude Code's stands
+      under a full-width rule: the `─` its input box is
       drawn with (2.1.358), `▔` in older versions. `conversation_screen` answers
       `panel`: the lines under it (`conversation_input::screen_panel`), empty
       when there is none. A `─` starts a panel only when it is not the input
@@ -1537,14 +1569,17 @@ inside the text cannot end the paste.
       record the command with nothing but *Settings dialog dismissed*: that
       turn shows, and the card stays, moved after it (`panelsSettle`). A
       numbered question on screen is the question card's, never a panel.
-    - *By difference* (consoles with no rule). `conversation_screen` carries
+    - *By difference* (OMP and Hermes, whose commands print on the terminal
+      only). `conversation_screen` carries
       the screen's text as `lines` (`conversation_input::screen_text`: 200
-      lines of 400 characters at most). When the text sent names a command
+      lines of 400 characters at most), led by the scrollback with `above`, so
+      an answer longer than the screen is whole. When the text sent names a command
       the `/` menu lists as `builtin` (`builtinCommand`; the send loads the
       list if the palette never did), the view reads the screen just before
       the send and follows it afterwards with the same held reads, for two
-      minutes, and `panelLines` keeps what the command
-      added. A card read this way is dropped when the transcript tells its
+      minutes, until the next message or the next turn, and `panelLines` keeps
+      what the command added. One that opens a panel instead hands its card
+      over to the reading by shape. A card read this way is dropped when the transcript tells its
       command, so nothing shows twice.
 
     A command leaves the field and shows as a *Sending…* bubble at once, like
@@ -1572,11 +1607,14 @@ capabilities all ask it, so a capability one CLI lacks is the trait's default:
 
 | | Claude Code | OMP | Hermes |
 |---|---|---|---|
-| Input while working (`interject`) | yes, typed as is | no | yes, as `/steer <text>` (injected after the next tool call) |
+| Input while working (`interject`) | yes, typed as is | yes, typed as is (it steers the turn) | yes, as `/steer <text>` (injected after the next tool call) |
 | Stop key (`stopKey`) | `esc` | `esc` | `ctrl-c` |
 | Mode (`mode`) | key `shift-tab`: cycles ask, accept edits, plan, auto | key `alt-shift-p`: plan mode on/off | command `/yolo`: approvals on/off |
 | Mode keys in the field (`chord`) | ⇧⇥ | ⌥⇧P | ⇧⇥ |
 | Effort command (`effortSwitch`) | `/effort <level>` | `/effort <level>` (thinking level) | `/reasoning <level>` |
+| Text left in the box (`draft_aside`) | Ctrl+S, back by itself | Ctrl+U, Ctrl+K, then Ctrl+Y | Ctrl+S, then Ctrl+S |
+| Panels (`panel`) | under a rule | in a titled box | in a titled box |
+| Commands print on the terminal only (`prints_answers`) | no | yes | yes |
 | Custom command files, plugins | yes | no | no |
 
 Hermes' classic CLI interrupts on Ctrl+C, which first clears a typed draft and

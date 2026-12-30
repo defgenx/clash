@@ -407,6 +407,7 @@ impl SessionStore for Store {
                 status,
                 worktree,
                 worktree_project,
+                ..Subagent::default()
             });
         }
         subagents.sort_by(|a, b| b.last_modified.cmp(&a.last_modified).then(a.id.cmp(&b.id)));

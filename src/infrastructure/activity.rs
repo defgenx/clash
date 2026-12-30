@@ -249,17 +249,31 @@ fn followed(path: &Path, own: bool) -> Arc<Mutex<Followed>> {
     slot.1.clone()
 }
 
-/// The newest `count` turns of the whole conversation at `path`
-/// ([`rules::Conversation`]; `own`: a subagent's own file).
-pub fn transcript(path: &Path, roots: &Roots, own: bool, count: usize) -> Transcript {
-    // Before the read: a write meanwhile then shows as a change to the next.
-    let stamp = file_stamp(path);
-    let slot = followed(path, own);
-    let mut read = slot.lock().unwrap_or_else(|e| e.into_inner());
-    if let Err(e) = read.catch_up(path, roots, own) {
-        tracing::warn!("could not read the conversation {}: {e}", path.display());
+/// Where a conversation is read from: the CLI's transcript file, or the lines
+/// its store makes of a database (`SessionStore::lines`).
+#[derive(Debug, Clone)]
+pub enum Source {
+    File(PathBuf),
+    Lines(Vec<serde_json::Value>),
+}
+
+/// [`transcript`] of a conversation its store hands over as `lines`, read
+/// whole each time; `stamp` is the caller's.
+pub fn transcript_of(
+    lines: &[serde_json::Value],
+    roots: &Roots,
+    own: bool,
+    count: usize,
+    stamp: String,
+) -> Transcript {
+    let mut conversation = rules::Conversation::new(own);
+    for line in lines {
+        conversation.feed_value(line, roots);
     }
-    let conversation = &read.conversation;
+    shown(&conversation, count, stamp)
+}
+
+fn shown(conversation: &rules::Conversation, count: usize, stamp: String) -> Transcript {
     let (model, model_name) = conversation
         .model()
         .map_or((None, None), |m| (Some(m.id), Some(m.name)));
@@ -273,6 +287,19 @@ pub fn transcript(path: &Path, roots: &Roots, own: bool, count: usize) -> Transc
         effort: conversation.effort.clone(),
         mode: conversation.mode.clone(),
     }
+}
+
+/// The newest `count` turns of the whole conversation at `path`
+/// ([`rules::Conversation`]; `own`: a subagent's own file).
+pub fn transcript(path: &Path, roots: &Roots, own: bool, count: usize) -> Transcript {
+    // Before the read: a write meanwhile then shows as a change to the next.
+    let stamp = file_stamp(path);
+    let slot = followed(path, own);
+    let mut read = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if let Err(e) = read.catch_up(path, roots, own) {
+        tracing::warn!("could not read the conversation {}: {e}", path.display());
+    }
+    shown(&read.conversation, count, stamp)
 }
 
 /// The largest picture handed to a page, as base64.
@@ -298,23 +325,32 @@ pub fn picture(path: &Path, roots: &Roots, own: bool, id: &str) -> Option<(Strin
     rules::picture_in(&line, id).filter(|(_, data)| data.len() <= MAX_PICTURE)
 }
 
-/// Each subagent's card, from its transcript and the `.meta.json` beside it.
-pub fn agent_summaries(subs: &[(Subagent, PathBuf)], roots: &Roots) -> Vec<AgentSummary> {
+/// Each subagent's card, from its conversation, the `.meta.json` beside a
+/// transcript, and what its store knows of it.
+pub fn agent_summaries(subs: &[(Subagent, Source)], roots: &Roots) -> Vec<AgentSummary> {
+    let or = |said: String, known: &str| if said.is_empty() { known.into() } else { said };
     subs.iter()
-        .map(|(sub, file)| {
-            let meta = std::fs::read_to_string(file.with_extension("meta.json"))
-                .ok()
-                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-                .unwrap_or_default();
-            let runs = parsed(file, roots, true);
-            let mut a = rules::agent_summary(&sub.id, &meta, &runs, sub.is_running);
-            if a.agent_type.is_empty() {
-                a.agent_type = sub.agent_type.clone();
+        .map(|(sub, source)| {
+            let (meta, runs) = match source {
+                Source::File(file) => (
+                    std::fs::read_to_string(file.with_extension("meta.json"))
+                        .ok()
+                        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                        .unwrap_or_default(),
+                    parsed(file, roots, true),
+                ),
+                Source::Lines(lines) => {
+                    (serde_json::Value::Null, rules::agent_runs_of(lines, roots))
+                }
+            };
+            let a = rules::agent_summary(&sub.id, &meta, &runs, sub.is_running);
+            AgentSummary {
+                agent_type: or(a.agent_type, &sub.agent_type),
+                description: or(a.description, &sub.summary),
+                tool_use_id: or(a.tool_use_id, &sub.tool_use_id),
+                model: or(a.model, &sub.model),
+                ..a
             }
-            if a.description.is_empty() {
-                a.description = sub.summary.clone();
-            }
-            a
         })
         .collect()
 }
@@ -395,7 +431,7 @@ mod tests {
             id: "agent-1".into(),
             ..Default::default()
         };
-        let cards = agent_summaries(&[(sub, sub_file)], &roots);
+        let cards = agent_summaries(&[(sub, Source::File(sub_file))], &roots);
         assert_eq!(
             (
                 cards[0].agent_type.as_str(),

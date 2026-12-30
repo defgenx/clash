@@ -3,10 +3,13 @@
 //! --create-if-missing` both starts and resumes it. Contract:
 //! `docs/hooks.md` → *Hermes sessions*.
 
+use serde_json::{json, Value};
+
 use super::{plain_token, Harness, ModelOption, StatusReport};
+use crate::application::activity::{handed_over, subagent_call_id, Handed};
 use crate::application::agent_console::{
-    status_parts, AgentConsole, EffortSwitch, Interjection, ModeChoice, ModeSwitch, ModeVia,
-    ModelSwitch,
+    status_parts, AgentConsole, DraftAside, DraftBack, EffortSwitch, Interjection, ModeChoice,
+    ModeSwitch, ModeVia, ModelSwitch, PanelShape,
 };
 use crate::application::autonomy::{exact, nearest, Autonomy, Mapping};
 use crate::application::remote::DialogShape;
@@ -40,6 +43,200 @@ pub struct UsageRow {
     pub last_activity_at: Option<f64>,
     pub tokens: crate::application::usage::Tokens,
     pub cost: Option<f64>,
+}
+
+/// One row of Hermes's `messages` table, as far as a conversation reads it.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct MessageRow {
+    pub id: i64,
+    pub role: String,
+    pub content: String,
+    pub tool_call_id: String,
+    pub tool_name: String,
+    /// The calls an assistant row makes, as JSON.
+    pub tool_calls: String,
+    pub finish_reason: String,
+    /// Seconds since the epoch.
+    pub at: f64,
+    /// What a user row nobody typed at the prompt is (`steer`, `hidden`…).
+    pub display_kind: String,
+    /// `display_metadata.display_text`: how Hermes words such a row.
+    pub display_text: String,
+}
+
+/// Hermes's messages in the shape `activity::Conversation` reads, so that its
+/// conversations show what every agent's do: tool calls, failures, times,
+/// messages sent mid-turn and how a turn ended.
+pub fn transcript_lines(rows: &[MessageRow]) -> Vec<Value> {
+    rows.iter().filter_map(transcript_line).collect()
+}
+
+fn transcript_line(row: &MessageRow) -> Option<Value> {
+    let message = match row.role.as_str() {
+        "user" if row.display_kind == "hidden" => return None,
+        "user" if row.display_kind == "steer" => {
+            json!({ "role": "user", "steering": true, "content": steered(&row.content) })
+        }
+        "user" if !row.display_text.is_empty() => {
+            return Some(json!({
+                "type": "custom_message",
+                "display": true,
+                "timestamp": millis(row.at),
+                "details": { "jobs": [{ "label": row.display_text }] },
+            }));
+        }
+        "user" => json!({ "role": "user", "content": row.content }),
+        "assistant" => {
+            let text = Some(row.content.trim()).filter(|t| !t.is_empty());
+            let mut content: Vec<Value> = text
+                .map(|t| json!({ "type": "text", "text": t }))
+                .into_iter()
+                .collect();
+            content.extend(calls_of(row).into_iter().map(|c| {
+                json!({ "type": "toolCall", "id": c.id, "name": c.name, "arguments": c.arguments })
+            }));
+            json!({ "role": "assistant", "content": content, "stopReason": row.finish_reason })
+        }
+        "tool" => {
+            let (text, failed) = tool_result(&row.content);
+            json!({
+                "role": "toolResult",
+                "toolCallId": row.tool_call_id,
+                "toolName": row.tool_name,
+                "isError": failed,
+                "content": text,
+            })
+        }
+        _ => return None,
+    };
+    Some(json!({
+        "type": "message",
+        "id": row.id.to_string(),
+        "timestamp": millis(row.at),
+        "message": message,
+    }))
+}
+
+fn millis(seconds: f64) -> i64 {
+    (seconds * 1000.0) as i64
+}
+
+/// A `/steer` without the note to the model Hermes wraps it in:
+/// `[OUT-OF-BAND USER MESSAGE …]`, the text, `[/OUT-OF-BAND USER MESSAGE]`.
+fn steered(content: &str) -> &str {
+    let text = content.trim();
+    let Some((_, inner)) = text
+        .strip_prefix("[OUT-OF-BAND")
+        .and_then(|rest| rest.split_once("]\n"))
+    else {
+        return text;
+    };
+    inner
+        .rsplit_once("[/OUT-OF-BAND")
+        .map_or(inner, |(said, _)| said)
+        .trim()
+}
+
+/// A tool call an assistant row makes.
+struct ToolCall {
+    id: String,
+    name: String,
+    arguments: Value,
+}
+
+/// The calls of an assistant row; `tool_call`, which runs others by name, is
+/// the ones it runs.
+fn calls_of(row: &MessageRow) -> Vec<ToolCall> {
+    let calls: Vec<Value> = serde_json::from_str(&row.tool_calls).unwrap_or_default();
+    let mut out = Vec::new();
+    for call in &calls {
+        let text = |k: &str| call.pointer(k).and_then(Value::as_str).unwrap_or("");
+        let id = text("/id").to_string();
+        let name = text("/function/name").to_string();
+        let arguments: Value =
+            serde_json::from_str(text("/function/arguments")).unwrap_or_default();
+        let inner = arguments.get("calls").and_then(Value::as_array);
+        match inner.filter(|_| name == "tool_call") {
+            Some(inner) => out.extend(inner.iter().map(|c| ToolCall {
+                id: id.clone(),
+                name: c["name"].as_str().unwrap_or("tool").to_string(),
+                arguments: c["arguments"].clone(),
+            })),
+            None => out.push(ToolCall {
+                id,
+                name,
+                arguments,
+            }),
+        }
+    }
+    out
+}
+
+/// What a tool answered, and whether it failed. Most of Hermes's tools answer
+/// an object naming an `error`, an `exit_code` or a `success`.
+fn tool_result(content: &str) -> (String, bool) {
+    let Ok(Value::Object(v)) = serde_json::from_str::<Value>(content) else {
+        return (content.to_string(), false);
+    };
+    let error = v.get("error").and_then(Value::as_str).unwrap_or("").trim();
+    let exit = v.get("exit_code").and_then(Value::as_i64).unwrap_or(0);
+    let failed = !error.is_empty() || exit != 0 || v.get("success") == Some(&Value::Bool(false));
+    let output = v.get("output").and_then(Value::as_str);
+    let text = match output {
+        Some(output) if !output.trim().is_empty() => output,
+        _ if failed && !error.is_empty() => error,
+        _ => content,
+    };
+    (text.to_string(), failed)
+}
+
+/// A subagent's row in `sessions`: its id, its title, and the name
+/// `delegate_task` gave it (`model_config._subagent_id`, `sa-<n>-…`).
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct SubagentRow {
+    pub id: String,
+    pub title: String,
+    pub model: String,
+    pub handle: String,
+    pub started_at: f64,
+    pub ended: bool,
+}
+
+/// What `kid` was asked and the step that started it, from its parent's
+/// messages: the `delegate_task` whose result names it, or, while that call
+/// has not answered, the newest one still waiting.
+pub fn delegated(rows: &[MessageRow], kid: &SubagentRow) -> Option<(String, Handed)> {
+    let answer = |call: &str| {
+        let result = rows.iter().find(|r| r.tool_call_id == call)?;
+        let v: Value = serde_json::from_str(&result.content).ok()?;
+        let ids = v.get("subagent_ids")?.as_array()?.clone();
+        Some(ids)
+    };
+    let place = kid.handle.split('-').nth(1).and_then(|n| n.parse().ok());
+    let calls = rows.iter().rev().flat_map(calls_of);
+    let mut waiting = None;
+    for call in calls.filter(|c| c.name == "delegate_task") {
+        let n = match answer(&call.id) {
+            Some(ids) => ids.iter().position(|id| *id == kid.handle.as_str()),
+            None => {
+                if waiting.is_none() {
+                    waiting = place.map(|n: usize| (n, call));
+                }
+                continue;
+            }
+        };
+        if let Some(n) = n {
+            return started_at_step(&call, n);
+        }
+    }
+    waiting.and_then(|(n, call)| started_at_step(&call, n))
+}
+
+fn started_at_step(call: &ToolCall, n: usize) -> Option<(String, Handed)> {
+    let handed = handed_over(&call.name, &call.arguments)
+        .into_iter()
+        .nth(n)?;
+    Some((subagent_call_id(&call.id, n), handed))
 }
 
 /// The provider and billing a `billing_provider` names: Hermes spells a
@@ -498,6 +695,28 @@ impl AgentConsole for Hermes {
         Interjection::Command("/steer")
     }
 
+    /// Its editor runs a slash command on submit, even mid-turn.
+    fn commands_mid_turn(&self) -> bool {
+        true
+    }
+
+    /// Ctrl+S stashes the text, and on an empty box brings it back; with
+    /// several stashed it opens a list of them instead.
+    fn draft_aside(&self) -> Option<DraftAside> {
+        Some(DraftAside {
+            put: &[b"\x13"],
+            back: Some(DraftBack {
+                key: b"\x13",
+                ready: one_stashed,
+            }),
+        })
+    }
+
+    /// Its pickers (`/model`): a box over the input box, a row marked in it.
+    fn panel(&self) -> Option<PanelShape> {
+        Some(PanelShape::Boxed(|row| row.starts_with('❯')))
+    }
+
     /// Hermes' classic CLI interrupts on Ctrl+C: it clears a typed draft
     /// first, and a second press within two seconds exits. Esc, Esc there
     /// backtracks to an earlier prompt.
@@ -575,6 +794,18 @@ const BUILTINS: &[(&str, &str)] = &[
     ("yolo", "Toggle skipping dangerous-command approvals"),
 ];
 
+/// Whether the screen says exactly one text is stashed: `📌 1` in the status
+/// bar, or the hint an empty box shows.
+fn one_stashed(rows: &[String]) -> bool {
+    rows.iter().any(|row| {
+        let pinned = row.split_once("📌 ").map(|(_, rest)| {
+            let digits = rest.chars().take_while(char::is_ascii_digit);
+            digits.collect::<String>()
+        });
+        pinned.as_deref() == Some("1") || row.contains("❯ Ctrl+S to restore: ")
+    })
+}
+
 /// Whether `hermes mcp list` shows the server `name` (its name opens a row).
 pub fn lists_mcp_server(list: &str, name: &str) -> bool {
     list.lines()
@@ -584,6 +815,157 @@ pub fn lists_mcp_server(list: &str, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn message(role: &str, content: &str, at: f64) -> MessageRow {
+        MessageRow {
+            role: role.into(),
+            content: content.into(),
+            at,
+            ..MessageRow::default()
+        }
+    }
+
+    fn call(id: &str, name: &str, arguments: Value, at: f64) -> MessageRow {
+        MessageRow {
+            tool_calls: json!([{ "id": id, "type": "function",
+                "function": { "name": name, "arguments": arguments.to_string() } }])
+            .to_string(),
+            finish_reason: "tool_calls".into(),
+            ..message("assistant", "", at)
+        }
+    }
+
+    fn answer(id: &str, content: Value, at: f64) -> MessageRow {
+        MessageRow {
+            tool_call_id: id.into(),
+            ..message("tool", &content.to_string(), at)
+        }
+    }
+
+    fn turns(rows: &[MessageRow]) -> Vec<crate::domain::activity::Run> {
+        use crate::application::activity::{Conversation, Roots};
+        let mut read = Conversation::new(false);
+        for line in transcript_lines(rows) {
+            read.feed_value(&line, &Roots::default());
+        }
+        read.newest(100)
+    }
+
+    #[test]
+    fn a_stashed_draft_comes_back_only_when_it_is_the_only_one() {
+        let screen = |row: &str| one_stashed(&["text".to_string(), row.to_string()]);
+        assert!(screen(" ☤ opus · 8s · 📌 1 · …/w  / commands"));
+        assert!(screen("❯ Ctrl+S to restore: my draft"));
+        assert!(!screen(" ☤ opus · 8s · 📌 2 ▲ · …/w"));
+        assert!(!screen(" ☤ opus · 8s · 📌 12 · …/w"));
+        assert!(!screen("❯ Ctrl+S to browse 2 stashed drafts"));
+    }
+
+    #[test]
+    fn a_conversation_shows_its_tools_failures_times_and_steers() {
+        use crate::domain::activity::RunEnd;
+        let mut rows = vec![
+            MessageRow {
+                display_kind: "hidden".into(),
+                ..message("user", "[System note]", 0.5)
+            },
+            message("user", "Fix it", 1.0),
+            call("c1", "terminal", json!({"command": "cargo test"}), 2.0),
+            answer(
+                "c1",
+                json!({"output": "boom", "exit_code": 1, "error": null}),
+                3.0,
+            ),
+            MessageRow {
+                display_kind: "steer".into(),
+                ..message(
+                    "user",
+                    "[OUT-OF-BAND USER MESSAGE — from the user]\nAlso the docs\n[/OUT-OF-BAND USER MESSAGE]",
+                    4.0,
+                )
+            },
+            call("c2", "patch", json!({"path": "src/a.rs", "old_string": "a"}), 5.0),
+        ];
+        let working = turns(&rows);
+        assert_eq!(working.len(), 1, "a steer and a hidden row start no turn");
+        let run = &working[0];
+        assert_eq!((run.started_at, run.end), (1000, RunEnd::Working));
+        let steps: Vec<_> = run
+            .steps
+            .iter()
+            .map(|s| (s.done.as_str(), s.what.as_str(), s.failed, s.at))
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                ("Ran", "`cargo test`", true, 2000),
+                ("You said", "Also the docs", false, 4000),
+                ("Edited", "src/a.rs", false, 5000),
+            ]
+        );
+        assert_eq!(run.files, ["src/a.rs"]);
+        rows.push(MessageRow {
+            finish_reason: "stop".into(),
+            ..message("assistant", "Done.", 6.0)
+        });
+        let done = &turns(&rows)[0];
+        assert_eq!(
+            (done.answer.as_str(), done.end),
+            ("Done.", RunEnd::Finished)
+        );
+        // Work that reports back once the turn is over starts the next one.
+        rows.push(MessageRow {
+            display_kind: "async_delegation_complete".into(),
+            display_text: "Subagent Tasks Completed: review".into(),
+            ..message("user", "[ASYNC DELEGATION BATCH COMPLETE]", 7.0)
+        });
+        assert_eq!(
+            turns(&rows)[1].prompt,
+            "A background task finished: Subagent Tasks Completed: review"
+        );
+    }
+
+    #[test]
+    fn a_tool_run_by_name_reads_as_that_tool() {
+        let rows = [call(
+            "c1",
+            "tool_call",
+            json!({"calls": [{"name": "terminal", "arguments": {"command": "ls"}}]}),
+            1.0,
+        )];
+        assert_eq!(turns(&rows)[0].steps[0].what, "`ls`");
+    }
+
+    #[test]
+    fn a_subagent_is_told_apart_by_the_call_that_started_it() {
+        let two = json!({"tasks": [{"goal": "Review the API"}, {"goal": "Review the tests"}]});
+        let mut rows = vec![call("c1", "delegate_task", two, 1.0)];
+        let kid = SubagentRow {
+            handle: "sa-1-ab".into(),
+            ..SubagentRow::default()
+        };
+        let asked = |rows: &[MessageRow], kid: &SubagentRow| {
+            delegated(rows, kid).map(|(step, h)| (step, h.what))
+        };
+        let second = Some(("c1#1".to_string(), "Review the tests".to_string()));
+        assert_eq!(asked(&rows, &kid), second, "the call has not answered yet");
+        rows.push(answer(
+            "c1",
+            json!({"subagent_ids": ["sa-0-cd", "sa-1-ab"]}),
+            2.0,
+        ));
+        assert_eq!(asked(&rows, &kid), second);
+        let stranger = SubagentRow {
+            handle: "sa-1-zz".into(),
+            ..SubagentRow::default()
+        };
+        assert_eq!(asked(&rows, &stranger), None);
+        let steps = &turns(&rows)[0].steps;
+        assert_eq!(
+            steps.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            ["c1", "c1#1"]
+        );
+    }
 
     #[test]
     fn kanban_cards_are_read_leniently_and_bounded() {

@@ -453,6 +453,13 @@ pub struct Subagent {
     pub id: String,
     #[serde(default)]
     pub agent_type: String,
+    /// The step of its parent that started it (`activity::subagent_call_id`),
+    /// where only the parent's transcript says; empty when unknown.
+    #[serde(default)]
+    pub tool_use_id: String,
+    /// The model it runs on, where the store says.
+    #[serde(default)]
+    pub model: String,
     #[serde(default)]
     pub parent_session_id: String,
     #[serde(default)]

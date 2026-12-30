@@ -112,7 +112,11 @@ pub struct Said {
 /// calls and their results, a subagent's lines and clash's or the CLI's own
 /// notices.
 pub fn said(line: &str) -> Option<Said> {
-    let v = serde_json::from_str::<Value>(line).ok()?;
+    said_in(&serde_json::from_str::<Value>(line).ok()?)
+}
+
+/// [`said`] for a line already read as JSON.
+pub fn said_in(v: &Value) -> Option<Said> {
     let flag = |k: &str| v.get(k).and_then(Value::as_bool) == Some(true);
     if flag("isSidechain") || flag("isMeta") || flag("isCompactSummary") {
         return None;
@@ -141,7 +145,7 @@ pub fn said(line: &str) -> Option<Said> {
     }
     (!text.trim().is_empty()).then(|| Said {
         you,
-        at: stamp(&v).or_else(|| stamp(msg)).unwrap_or(0),
+        at: stamp(v).or_else(|| stamp(msg)).unwrap_or(0),
         text,
         cwd: v
             .get("cwd")
@@ -201,61 +205,95 @@ impl Parser {
             .collect()
     }
 
+    /// The run under way, or one whose prompt is before the lines read.
+    fn current(&mut self, at: i64) -> &mut Run {
+        if self.runs.is_empty() {
+            self.start(EARLIER_PROMPT, at);
+        }
+        self.runs.last_mut().expect("started above")
+    }
+
+    fn start(&mut self, prompt: &str, at: i64) {
+        self.seen.push(Vec::new());
+        self.runs.push(Run {
+            started_at: at,
+            ended_at: at,
+            prompt: clip(prompt, self.caps.prompt),
+            ..Default::default()
+        });
+    }
+
+    /// A message of yours the agent took while it worked: a step of its turn.
+    fn you_said(&mut self, v: &Value, text: &str, content: &Value) {
+        arrived(&mut self.waiting, text);
+        let (at, caps) = (stamp(v).unwrap_or(0), self.caps);
+        let images = if caps.pictures {
+            refs(v, &pictures_of(content), 0)
+        } else {
+            Vec::new()
+        };
+        let run = self.current(at);
+        run.ended_at = at.max(run.ended_at);
+        push_step(
+            run,
+            Step {
+                at,
+                kind: "you".into(),
+                doing: "You said".into(),
+                done: "You said".into(),
+                what: clip(&first_line(text), MAX_WHAT),
+                detail: clip(text, caps.prompt),
+                images,
+                ..Default::default()
+            },
+            caps.steps,
+        );
+    }
+
+    /// Background work reported back: a step of the turn under way, or the
+    /// prompt of the turn the agent starts on it.
+    fn heard(&mut self, what: &str, at: i64) {
+        let caps = self.caps;
+        if self.runs.last().is_none_or(|r| r.end != RunEnd::Working) {
+            return self.start(&format!("{BACKGROUND_DONE}: {what}"), at);
+        }
+        let run = self.current(at);
+        run.ended_at = at.max(run.ended_at);
+        push_step(
+            run,
+            Step {
+                at,
+                kind: "tool".into(),
+                doing: "Heard from".into(),
+                done: "Heard from".into(),
+                what: clip(what, MAX_WHAT),
+                ..Default::default()
+            },
+            caps.steps,
+        );
+    }
+
     fn feed(&mut self, v: &Value, roots: &Roots) {
-        let Self {
-            own,
-            caps,
-            runs,
-            calls,
-            seen,
-            command,
-            waiting,
-        } = self;
-        let (own, caps) = (*own, *caps);
+        let (own, caps) = (self.own, self.caps);
         let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
         let sidechain = v.get("isSidechain").and_then(Value::as_bool) == Some(true);
         if kind == "queue-operation" {
-            return queue_moved(waiting, v);
+            return queue_moved(&mut self.waiting, v);
         }
         if kind == "attachment" && (own || !sidechain) {
             if let Some((text, content)) = typed_mid_turn(v) {
-                arrived(waiting, &text);
-                let at = stamp(v).unwrap_or(0);
-                if runs.is_empty() {
-                    seen.push(Vec::new());
-                    runs.push(Run {
-                        started_at: at,
-                        ended_at: at,
-                        prompt: EARLIER_PROMPT.into(),
-                        ..Default::default()
-                    });
-                }
-                if let Some(run) = runs.last_mut() {
-                    run.ended_at = at.max(run.ended_at);
-                    push_step(
-                        run,
-                        Step {
-                            at,
-                            kind: "you".into(),
-                            doing: "You said".into(),
-                            done: "You said".into(),
-                            what: clip(&first_line(&text), MAX_WHAT),
-                            detail: clip(&text, caps.prompt),
-                            images: if caps.pictures {
-                                refs(v, &pictures_of(content), 0)
-                            } else {
-                                Vec::new()
-                            },
-                            ..Default::default()
-                        },
-                        caps.steps,
-                    );
-                }
+                self.you_said(v, &text, content);
+            }
+            return;
+        }
+        if kind == "custom_message" {
+            if let Some(what) = background_result(v) {
+                self.heard(&what, stamp(v).unwrap_or(0));
             }
             return;
         }
         if kind == "system" && (own || !sidechain) {
-            if let (Some(end), Some(r)) = (system_end(v), runs.last_mut()) {
+            if let (Some(end), Some(r)) = (system_end(v), self.runs.last_mut()) {
                 if r.end == RunEnd::Working {
                     r.end = end(r);
                 }
@@ -273,6 +311,21 @@ impl Parser {
         }
         let at = stamp(v).or_else(|| stamp(msg)).unwrap_or(0);
         let content = msg.get("content").unwrap_or(&Value::Null);
+        if role == "user" && msg.get("steering").and_then(Value::as_bool) == Some(true) {
+            let mut text = clean_prompt(&text_of(content));
+            if text.is_empty() && has_attachment(content) {
+                text = "[image]".into();
+            }
+            return self.you_said(v, &text, content);
+        }
+        let Self {
+            runs,
+            calls,
+            seen,
+            command,
+            waiting,
+            ..
+        } = self;
         match role {
             "user" => {
                 // A compaction's summary is a user line nobody typed.
@@ -382,6 +435,9 @@ impl Parser {
                     let pics = refs(v, &pictures_of(content), 0);
                     show_pictures(runs, calls, id, pics);
                 }
+                if let (Some(plan), Some(run)) = (plan_in(msg), runs.last_mut()) {
+                    run.todos = plan;
+                }
                 touch(runs, at);
             }
             "assistant" => {
@@ -456,24 +512,27 @@ impl Parser {
                                 .to_string();
                             run.tools += 1;
                             track(run, name, input, roots);
-                            let mut step = describe(name, input, roots, at);
-                            if caps.ids {
-                                step.id = id.clone();
-                            }
-                            if caps.said > 0 && step.kind == "ask" {
-                                step.detail = clip(&questions(input).join("\n\n"), caps.said);
-                            }
-                            push_step(run, step, caps.steps);
-                            // Counted from the run's first step: kept steps shift
-                            // as older ones are dropped.
-                            let si = run.skipped + run.steps.len() - 1;
                             let shown = shows(name, input, roots);
                             let at_seen = shown.filter(|_| seen[ri].len() < MAX_SEEN).map(|s| {
                                 seen[ri].push(s);
                                 seen[ri].len() - 1
                             });
                             calls.retain(|(_, r, _, _)| *r == ri);
-                            calls.push((id, ri, si, at_seen));
+                            for (n, mut step) in
+                                steps_of(name, input, roots, at).into_iter().enumerate()
+                            {
+                                if caps.ids {
+                                    step.id = subagent_call_id(&id, n);
+                                }
+                                if caps.said > 0 && step.kind == "ask" {
+                                    step.detail = clip(&questions(input).join("\n\n"), caps.said);
+                                }
+                                push_step(run, step, caps.steps);
+                                // Counted from the run's first step: kept steps
+                                // shift as older ones are dropped.
+                                let si = run.skipped + run.steps.len() - 1;
+                                calls.push((id.clone(), ri, si, at_seen));
+                            }
                         }
                         _ => {}
                     }
@@ -508,6 +567,13 @@ impl Parser {
             _ => {}
         }
     }
+}
+
+/// [`parse_agent_runs`] for lines already read as JSON.
+pub fn agent_runs_of(lines: &[Value], roots: &Roots) -> Vec<Run> {
+    let mut parser = Parser::new(true, RUN_CAPS);
+    lines.iter().for_each(|v| parser.feed(v, roots));
+    parser.newest(usize::MAX)
 }
 
 fn parse<'a>(
@@ -552,16 +618,20 @@ impl Conversation {
     /// Read the next line. Answers the line's id when it carries pictures, to
     /// find them by again; `None` too for a line that is no JSON.
     pub fn feed(&mut self, line: &str, roots: &Roots) -> Option<String> {
-        let v: Value = serde_json::from_str(line).ok()?;
-        self.parser.feed(&v, roots);
-        if let Some(model) = model_signal(&v) {
+        self.feed_value(&serde_json::from_str(line).ok()?, roots)
+    }
+
+    /// [`Self::feed`] for a line already read as JSON.
+    pub fn feed_value(&mut self, v: &Value, roots: &Roots) -> Option<String> {
+        self.parser.feed(v, roots);
+        if let Some(model) = model_signal(v) {
             self.models.retain(|m| *m != model);
             self.models.push(model);
         }
-        self.effort = effort_in(&v).or(self.effort.take());
-        self.mode = mode_in(&v).or(self.mode.take());
-        let pictured = !pictures_of(pictured_content(&v)?).is_empty();
-        line_key(&v).filter(|_| pictured).map(str::to_string)
+        self.effort = effort_in(v).or(self.effort.take());
+        self.mode = mode_in(v).or(self.mode.take());
+        let pictured = !pictures_of(pictured_content(v)?).is_empty();
+        line_key(v).filter(|_| pictured).map(str::to_string)
     }
 
     pub fn total(&self) -> usize {
@@ -708,18 +778,13 @@ const MAX_SEEN: usize = 300;
 fn shows(name: &str, input: &Value, roots: &Roots) -> Option<Seen> {
     let s = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("");
     match name.to_ascii_lowercase().as_str() {
-        "bash" | "shell" | "exec" => Some(Seen::Command {
+        "bash" | "shell" | "exec" | "terminal" => Some(Seen::Command {
             text: clip(s("command"), 4000),
             failed: false,
             output: String::new(),
         }),
-        "write" | "create" => {
-            let p = if s("file_path").is_empty() {
-                s("path")
-            } else {
-                s("file_path")
-            };
-            let rel = short(p, roots);
+        "write" | "create" | "write_file" => {
+            let rel = short(&path_of(input), roots);
             let file = rel.strip_prefix("outbox/start/")?.strip_suffix(".json")?;
             Some(Seen::Start {
                 file: file.to_string(),
@@ -1024,56 +1089,6 @@ fn mode_in(v: &Value) -> Option<String> {
     v.get("permissionMode")?.as_str().map(str::to_string)
 }
 
-/// The newest `count` turns of `turns`, and how many there were.
-pub fn newest_turns(mut turns: Vec<Run>, count: usize) -> (Vec<Run>, usize) {
-    let total = turns.len();
-    turns.drain(..total.saturating_sub(count.max(1)));
-    (turns, total)
-}
-
-/// Turns from a transcript clash reads only as messages (Hermes's store):
-/// each of your messages starts one, and what the agent wrote follows it.
-pub fn turns_from_messages(messages: &[(String, String)]) -> Vec<Run> {
-    let caps = TRANSCRIPT_CAPS;
-    let mut turns: Vec<Run> = Vec::new();
-    for (role, text) in messages {
-        let text = text.trim();
-        if text.is_empty() {
-            continue;
-        }
-        if role == "user" {
-            turns.push(Run {
-                prompt: clip(text, caps.prompt),
-                end: RunEnd::Finished,
-                ..Default::default()
-            });
-            continue;
-        }
-        if turns.is_empty() {
-            turns.push(Run {
-                prompt: EARLIER_PROMPT.into(),
-                end: RunEnd::Finished,
-                ..Default::default()
-            });
-        }
-        let run = turns.last_mut().expect("pushed above");
-        run.answer = clip(text, caps.answer);
-        push_step(
-            run,
-            Step {
-                kind: "say".into(),
-                doing: "Writing".into(),
-                done: "Said".into(),
-                what: clip(&first_line(text), MAX_WHAT),
-                detail: clip(text, caps.said),
-                ..Default::default()
-            },
-            caps.steps,
-        );
-    }
-    turns
-}
-
 /// A subagent in one card: its `.meta.json` (`agentType`, `description`,
 /// `toolUseId`, `model`, `finished`) and the runs of its own transcript.
 /// `running`: its transcript says it is still at work.
@@ -1133,38 +1148,149 @@ pub fn step_line(step: &Step, current: bool) -> String {
     format!("{verb} {}", step.what).trim().to_string()
 }
 
-/// A tool call as a sentence: Claude Code's tools by name, OMP's in lower
-/// case, MCP tools by server and tool; anything else by its name.
 /// Every question a call asks you.
 fn questions(input: &Value) -> Vec<String> {
     let text = |v: &Value| {
         let q = v.get("question")?.as_str()?.trim();
         (!q.is_empty()).then(|| q.to_string())
     };
-    match input.get("questions").and_then(Value::as_array) {
-        Some(all) => all.iter().filter_map(text).collect(),
-        None => text(input).into_iter().collect(),
+    if let Some(all) = input.get("questions").and_then(Value::as_array) {
+        return all.iter().filter_map(text).collect();
+    }
+    let form = legends(&named(input, &["html"]));
+    if !form.is_empty() {
+        return form;
+    }
+    let said = named(input, &["question", "i"]);
+    (!said.is_empty()).then_some(said).into_iter().collect()
+}
+
+/// The questions of the HTML form OMP's `ask` takes: its legends.
+fn legends(form: &str) -> Vec<String> {
+    form.split("<legend>")
+        .skip(1)
+        .filter_map(|rest| rest.split_once("</legend>"))
+        .map(|(text, _)| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+        .collect()
+}
+
+/// The first of `keys` a call's input names as text.
+fn named(input: &Value, keys: &[&str]) -> String {
+    keys.iter()
+        .filter_map(|k| input.get(k)?.as_str())
+        .map(str::trim)
+        .find(|t| !t.is_empty())
+        .unwrap_or("")
+        .to_string()
+}
+
+/// The file a call acts on. An OMP edit may carry only its patch, each file's
+/// part headed `[path#hash]`.
+fn path_of(input: &Value) -> String {
+    let path = named(input, &["file_path", "path", "notebook_path"]);
+    if !path.is_empty() {
+        return path;
+    }
+    let patch = named(input, &["input"]);
+    let head = first_line(&patch);
+    head.strip_prefix('[')
+        .and_then(|h| h.split_once(']'))
+        .map(|(inside, _)| inside.rsplit_once('#').map_or(inside, |(path, _)| path))
+        .unwrap_or("")
+        .to_string()
+}
+
+/// One subagent a call starts: what it is called, and all it is told.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Handed {
+    pub name: String,
+    pub agent_type: String,
+    pub what: String,
+    pub task: String,
+}
+
+/// The subagents a call named `name` starts, in its own order; empty for any
+/// other tool. OMP's `task` and Hermes's `delegate_task` may start several.
+pub fn handed_over(name: &str, input: &Value) -> Vec<Handed> {
+    if !matches!(
+        name.to_ascii_lowercase().as_str(),
+        "task" | "agent" | "delegate_task"
+    ) {
+        return Vec::new();
+    }
+    let one = |t: &Value| {
+        let task = named(t, &["prompt", "task", "goal", "assignment"]);
+        let said = named(t, &["description", "i"]);
+        let what = if said.is_empty() {
+            first_line(&task)
+        } else {
+            first_line(&said)
+        };
+        Handed {
+            name: named(t, &["name", "id"]),
+            agent_type: named(t, &["subagent_type", "agent"]),
+            what: clip(&what, MAX_WHAT),
+            task,
+        }
+    };
+    match input.get("tasks").and_then(Value::as_array) {
+        Some(tasks) if !tasks.is_empty() => {
+            let said = named(input, &["i"]);
+            let kind = named(input, &["agent"]);
+            tasks
+                .iter()
+                .map(|t| {
+                    let mut h = one(t);
+                    if tasks.len() == 1 && !said.is_empty() {
+                        h.what = clip(&said, MAX_WHAT);
+                    }
+                    if h.agent_type.is_empty() {
+                        h.agent_type = kind.clone();
+                    }
+                    h
+                })
+                .collect()
+        }
+        _ => vec![one(input)],
     }
 }
 
+/// The id the `n`th subagent of the call `id` goes by: its step's, and its
+/// card's `tool_use_id`.
+pub fn subagent_call_id(id: &str, n: usize) -> String {
+    if n == 0 {
+        id.to_string()
+    } else {
+        format!("{id}#{n}")
+    }
+}
+
+/// The steps a call reads as: one, or one per subagent it starts.
+fn steps_of(name: &str, input: &Value, roots: &Roots, at: i64) -> Vec<Step> {
+    let handed = handed_over(name, input);
+    if handed.is_empty() {
+        return vec![describe(name, input, roots, at)];
+    }
+    handed
+        .into_iter()
+        .map(|h| Step {
+            at,
+            kind: "tool".into(),
+            doing: "Asking a subagent to".into(),
+            done: "Asked a subagent to".into(),
+            what: h.what,
+            detail: clip(&h.task, 400),
+            ..Default::default()
+        })
+        .collect()
+}
+
+/// A tool call as a sentence: each agent's tools by name, MCP tools by server
+/// and tool; anything else by its name.
 fn describe(name: &str, input: &Value, roots: &Roots, at: i64) -> Step {
-    let s = |k: &str| {
-        input
-            .get(k)
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_string()
-    };
-    let path = || {
-        let p = s("file_path");
-        let p = if p.is_empty() { s("path") } else { p };
-        if p.is_empty() {
-            s("notebook_path")
-        } else {
-            p
-        }
-    };
+    let s = |k: &str| named(input, &[k]);
+    let path = || path_of(input);
     let step = |kind: &str, doing: &str, done: &str, what: String, detail: String| Step {
         at,
         kind: kind.into(),
@@ -1177,26 +1303,34 @@ fn describe(name: &str, input: &Value, roots: &Roots, at: i64) -> Step {
     };
     let lower = name.to_ascii_lowercase();
     match lower.as_str() {
-        "bash" | "shell" | "exec" => {
+        "bash" | "shell" | "exec" | "terminal" => {
             let cmd = first_line(&s("command"));
-            let about = {
-                let d = s("description");
-                if d.is_empty() {
-                    s("i")
-                } else {
-                    d
-                }
-            };
+            let about = named(input, &["description", "i"]);
             step("tool", "Running", "Ran", format!("`{cmd}`"), about)
         }
-        "read" | "view" => step(
+        "eval" | "execute_code" => {
+            let code = first_line(&s("code"));
+            let mut about = named(input, &["title", "description", "i"]);
+            if about.is_empty() {
+                about = code.strip_prefix('#').unwrap_or("").trim().to_string();
+            }
+            step("tool", "Running", "Ran", format!("`{code}`"), about)
+        }
+        "wait" => step(
+            "tool",
+            "Waiting for",
+            "Waited for",
+            "its background work".into(),
+            s("i"),
+        ),
+        "read" | "view" | "read_file" | "vision_analyze" => step(
             "tool",
             "Reading",
             "Read",
             short(&path(), roots),
             String::new(),
         ),
-        "write" | "create" => write_step(&path(), input, roots, at),
+        "write" | "create" | "write_file" => write_step(&path(), input, roots, at),
         "edit" | "multiedit" | "notebookedit" | "apply_patch" | "patch" => step(
             "tool",
             "Editing",
@@ -1204,7 +1338,7 @@ fn describe(name: &str, input: &Value, roots: &Roots, at: i64) -> Step {
             short(&path(), roots),
             String::new(),
         ),
-        "grep" | "search" | "rg" => {
+        "grep" | "search" | "rg" | "search_files" => {
             let p = s("pattern");
             step(
                 "tool",
@@ -1215,17 +1349,15 @@ fn describe(name: &str, input: &Value, roots: &Roots, at: i64) -> Step {
             )
         }
         "glob" | "find" | "ls" | "list" => {
-            let p = {
-                let g = s("pattern");
-                if g.is_empty() {
-                    path()
-                } else {
-                    g
-                }
-            };
+            let g = s("pattern");
+            let p = if g.is_empty() { path() } else { g };
             step("tool", "Listing", "Listed", short(&p, roots), String::new())
         }
-        "webfetch" | "fetch" => step("tool", "Fetching", "Fetched", s("url"), String::new()),
+        "webfetch" | "fetch" | "web_extract" => {
+            let first = input.pointer("/urls/0").and_then(Value::as_str);
+            let url = first.map_or_else(|| s("url"), str::to_string);
+            step("tool", "Fetching", "Fetched", url, String::new())
+        }
         "websearch" | "web_search" => step(
             "tool",
             "Searching the web for",
@@ -1233,23 +1365,6 @@ fn describe(name: &str, input: &Value, roots: &Roots, at: i64) -> Step {
             format!("\"{}\"", s("query")),
             String::new(),
         ),
-        "task" | "agent" => {
-            let what = {
-                let d = s("description");
-                if d.is_empty() {
-                    first_line(&s("prompt"))
-                } else {
-                    d
-                }
-            };
-            step(
-                "tool",
-                "Asking a subagent to",
-                "Asked a subagent to",
-                what,
-                clip(&s("prompt"), 400),
-            )
-        }
         "todowrite" | "todo" | "taskcreate" | "taskupdate" => step(
             "tool",
             "Updating",
@@ -1257,14 +1372,42 @@ fn describe(name: &str, input: &Value, roots: &Roots, at: i64) -> Step {
             "its plan".into(),
             String::new(),
         ),
-        "skill" => step(
+        "skill" | "skill_view" => step(
             "tool",
             "Using",
             "Used",
-            format!("the {} skill", s("skill")),
+            format!("the {} skill", named(input, &["skill", "name"])),
             String::new(),
         ),
-        "askuserquestion" | "ask" => {
+        "browser_exec" | "computer_use" => step(
+            "tool",
+            "Using",
+            "Used",
+            if lower == "browser_exec" {
+                "the browser"
+            } else {
+                "the computer"
+            }
+            .into(),
+            {
+                let code = first_line(&s("code"));
+                let comment = code.strip_prefix('#').unwrap_or("").trim();
+                let said = named(input, &["description", "i", "action"]);
+                if said.is_empty() {
+                    comment.to_string()
+                } else {
+                    said
+                }
+            },
+        ),
+        "session_search" => step(
+            "tool",
+            "Searching its sessions for",
+            "Searched its sessions for",
+            format!("\"{}\"", s("query")),
+            String::new(),
+        ),
+        "askuserquestion" | "ask" | "clarify" => {
             let q = questions(input).into_iter().next().unwrap_or_default();
             step("ask", "Asking you", "Asked you", q, String::new())
         }
@@ -1280,7 +1423,7 @@ fn describe(name: &str, input: &Value, roots: &Roots, at: i64) -> Step {
                     String::new(),
                 )
             } else {
-                step("tool", "Using", "Used", name.to_string(), String::new())
+                step("tool", "Using", "Used", name.replace('_', " "), s("i"))
             }
         }
     }
@@ -1350,16 +1493,9 @@ fn track(run: &mut Run, name: &str, input: &Value, roots: &Roots) {
             .to_string()
     };
     match name.to_ascii_lowercase().as_str() {
-        "write" | "create" | "edit" | "multiedit" | "notebookedit" => {
-            let p = {
-                let f = s("file_path");
-                if f.is_empty() {
-                    s("path")
-                } else {
-                    f
-                }
-            };
-            let rel = short(&p, roots);
+        "write" | "create" | "write_file" | "edit" | "multiedit" | "notebookedit" | "patch"
+        | "apply_patch" => {
+            let rel = short(&path_of(input), roots);
             if rel.starts_with("outbox/start/") {
                 let name = serde_json::from_str::<Value>(&s("content"))
                     .ok()
@@ -1371,21 +1507,12 @@ fn track(run: &mut Run, name: &str, input: &Value, roots: &Roots) {
                 run.files.push(rel);
             }
         }
-        "todowrite" => {
-            run.todos = input
-                .get("todos")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .map(|t| Todo {
-                    text: t
-                        .get("content")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .to_string(),
-                    state: todo_state(t.get("status").and_then(Value::as_str).unwrap_or("")),
-                })
-                .collect();
+        // Hermes's `todo` takes the list the same way; OMP's says its plan in
+        // the result (`plan_in`).
+        "todowrite" | "todo" => {
+            if let Some(todos) = input.get("todos").and_then(Value::as_array) {
+                run.todos = todos.iter().map(todo).collect();
+            }
         }
         "taskcreate" => run.todos.push(Todo {
             text: s("subject"),
@@ -1405,6 +1532,20 @@ fn track(run: &mut Run, name: &str, input: &Value, roots: &Roots) {
         }
         _ => {}
     }
+}
+
+fn todo(t: &Value) -> Todo {
+    Todo {
+        text: named(t, &["content", "text"]),
+        state: todo_state(&named(t, &["status"])),
+    }
+}
+
+/// The plan an OMP `todo` call answers with: every phase's tasks, in order.
+fn plan_in(msg: &Value) -> Option<Vec<Todo>> {
+    let phases = msg.pointer("/details/phases")?.as_array()?;
+    let tasks = phases.iter().filter_map(|p| p.get("tasks")?.as_array());
+    Some(tasks.flatten().map(todo).collect())
 }
 
 fn todo_state(s: &str) -> String {
@@ -1446,10 +1587,8 @@ fn settle(
     if id.is_empty() {
         return;
     }
-    let Some((_, r, s, at_seen)) = calls.iter().find(|(c, _, _, _)| c == id) else {
-        return;
-    };
-    if failed {
+    let of_call = || calls.iter().filter(|(c, _, _, _)| c == id);
+    for (_, r, s, _) in of_call().filter(|_| failed) {
         let step = runs.get_mut(*r).and_then(|run| {
             let kept = s.checked_sub(run.skipped)?;
             run.steps.get_mut(kept)
@@ -1458,6 +1597,9 @@ fn settle(
             step.failed = true;
         }
     }
+    let Some((_, r, _, at_seen)) = of_call().next() else {
+        return;
+    };
     let entry = at_seen.and_then(|i| seen.get_mut(*r).and_then(|v| v.get_mut(i)));
     if let Some(Seen::Command {
         text,
@@ -1576,10 +1718,27 @@ fn notification_prompt(text: &str) -> String {
         .map(|(s, _)| s.trim())
         .unwrap_or("");
     if summary.is_empty() {
-        "A background task finished".into()
+        BACKGROUND_DONE.into()
     } else {
-        format!("A background task finished: {summary}")
+        format!("{BACKGROUND_DONE}: {summary}")
     }
+}
+
+/// Opens the prompt of a turn the agent starts on background work.
+const BACKGROUND_DONE: &str = "A background task finished";
+
+/// What an OMP `custom_message` it shows reports: the jobs that ended, by
+/// their label. The ones it hides are notes to the model.
+fn background_result(v: &Value) -> Option<String> {
+    v.get("display")?.as_bool().filter(|shown| *shown)?;
+    let list = |k: &str| v.pointer(k).and_then(Value::as_array);
+    let jobs = list("/details/jobs").or_else(|| list("/details/daemons"))?;
+    let names: Vec<String> = jobs
+        .iter()
+        .map(|j| clip(&first_line(&named(j, &["label", "name", "jobId"])), 80))
+        .filter(|n| !n.is_empty())
+        .collect();
+    (!names.is_empty()).then(|| names.join(", "))
 }
 
 /// A system line Claude Code writes only once its turn is over, and how it
@@ -2060,42 +2219,6 @@ mod tests {
             turn.steps[601].detail,
             format!("{}\n\nAnd then?", question.trim())
         );
-    }
-
-    #[test]
-    fn newest_turns_keep_the_end() {
-        let runs: Vec<Run> = (0..5)
-            .map(|i| Run {
-                started_at: i,
-                ..Default::default()
-            })
-            .collect();
-        let (kept, total) = newest_turns(runs.clone(), 2);
-        assert_eq!(
-            (kept.iter().map(|r| r.started_at).collect::<Vec<_>>(), total),
-            (vec![3, 4], 5)
-        );
-        assert_eq!(newest_turns(runs, 50).0.len(), 5);
-    }
-
-    #[test]
-    fn messages_become_turns() {
-        let m = |r: &str, t: &str| (r.to_string(), t.to_string());
-        let turns = turns_from_messages(&[
-            m("assistant", "Hello."),
-            m("user", "list files"),
-            m("assistant", "Here:\n- a"),
-            m("assistant", ""),
-            m("user", "thanks"),
-        ]);
-        assert_eq!(turns.len(), 3);
-        assert_eq!(turns[0].prompt, EARLIER_PROMPT);
-        assert_eq!(
-            (turns[1].prompt.as_str(), turns[1].answer.as_str()),
-            ("list files", "Here:\n- a")
-        );
-        assert_eq!(turns[1].steps[0].detail, "Here:\n- a");
-        assert!(turns[2].steps.is_empty() && turns[2].end == RunEnd::Finished);
     }
 
     #[test]
@@ -2606,10 +2729,130 @@ mod tests {
         assert_eq!(r.todos[0].state, "pending");
     }
 
+    fn omp(id: &str, message: Value) -> String {
+        serde_json::json!({"type":"message","id":id,"timestamp":"2026-12-04T10:00:05Z","message":message})
+            .to_string()
+    }
+
+    /// OMP marks a message typed mid-turn, and shows a finished background
+    /// job as a line of its own.
+    #[test]
+    fn what_reaches_a_working_agent_is_a_step_of_its_turn() {
+        let job = serde_json::json!({"type":"custom_message","display":true,
+            "timestamp":"2026-12-04T10:00:07Z","details":{"jobs":[{"jobId":"bg_1","label":"cargo test"}]}})
+        .to_string();
+        let mut lines = vec![
+            omp("a", serde_json::json!({"role":"user","content":"go"})),
+            omp(
+                "b",
+                serde_json::json!({"role":"assistant","stopReason":"toolUse","content":[{"type":"text","text":"on it"}]}),
+            ),
+            omp(
+                "c",
+                serde_json::json!({"role":"user","steering":true,"content":"use the other file"}),
+            ),
+            job.clone(),
+        ];
+        let read = |lines: &[String]| {
+            let mut c = Conversation::new(false);
+            for l in lines {
+                c.feed(l, &roots());
+            }
+            c.newest(9)
+        };
+        let turns = read(&lines);
+        assert_eq!(turns.len(), 1);
+        let steps: Vec<_> = turns[0]
+            .steps
+            .iter()
+            .map(|s| (s.kind.as_str(), s.done.as_str(), s.what.as_str()))
+            .collect();
+        assert_eq!(
+            steps,
+            [
+                ("say", "Said", "on it"),
+                ("you", "You said", "use the other file"),
+                ("tool", "Heard from", "cargo test"),
+            ]
+        );
+        // Once the turn is over, the job starts one of its own.
+        lines.insert(
+            3,
+            omp(
+                "d",
+                serde_json::json!({"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"done"}]}),
+            ),
+        );
+        let turns = read(&lines);
+        assert_eq!(turns.len(), 2);
+        assert_eq!(turns[1].prompt, format!("{BACKGROUND_DONE}: cargo test"));
+    }
+
+    #[test]
+    fn a_call_that_starts_several_subagents_has_a_step_for_each() {
+        let mut c = Conversation::new(false);
+        for l in [
+            omp("a", serde_json::json!({"role":"user","content":"go"})),
+            omp(
+                "b",
+                serde_json::json!({"role":"assistant","content":[{"type":"toolCall","id":"c1","name":"task",
+                    "arguments":{"tasks":[{"task":"Review A"},{"task":"Review B"}]}}]}),
+            ),
+        ] {
+            c.feed(&l, &roots());
+        }
+        let turn = &c.newest(1)[0];
+        let steps: Vec<_> = turn
+            .steps
+            .iter()
+            .map(|s| (s.id.as_str(), s.what.as_str()))
+            .collect();
+        assert_eq!(steps, [("c1", "Review A"), ("c1#1", "Review B")]);
+        assert_eq!(turn.tools, 1, "one call");
+    }
+
+    #[test]
+    fn omps_question_form_reads_as_its_questions() {
+        let form = "<form><fieldset><legend>Which color?</legend><label>Red</label></fieldset>\
+                    <fieldset><legend>Which size?</legend></fieldset></form>";
+        assert_eq!(
+            questions(&serde_json::json!({"html":form,"i":"Asking two"})),
+            ["Which color?", "Which size?"]
+        );
+        let bare = serde_json::json!({"html":"<form><label>Apple</label></form>","i":"Asking which fruits"});
+        assert_eq!(questions(&bare), ["Asking which fruits"]);
+        assert!(questions(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn omps_patches_and_plans_are_read() {
+        assert_eq!(
+            path_of(&serde_json::json!({"input":"[src/a.rs#1f2e]\n@@ -1 +1 @@"})),
+            "src/a.rs"
+        );
+        assert_eq!(path_of(&serde_json::json!({"input":"no header"})), "");
+        let msg = serde_json::json!({"details":{"phases":[
+            {"name":"One","tasks":[{"content":"Read","status":"completed"}]},
+            {"name":"Two","tasks":[{"content":"Write","status":"in_progress"}]}]}});
+        let plan: Vec<_> = plan_in(&msg)
+            .unwrap()
+            .into_iter()
+            .map(|t| (t.text, t.state))
+            .collect();
+        assert_eq!(
+            plan,
+            [
+                ("Read".to_string(), "done".to_string()),
+                ("Write".to_string(), "in-progress".to_string())
+            ]
+        );
+        assert!(plan_in(&serde_json::json!({"details":{}})).is_none());
+    }
+
     #[test]
     fn tools_are_named_in_words() {
         let d = |name: &str, input: Value| {
-            let s = describe(name, &input, &roots(), 0);
+            let s = steps_of(name, &input, &roots(), 0).remove(0);
             format!("{} {}", s.doing, s.what)
         };
         assert_eq!(

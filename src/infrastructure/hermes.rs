@@ -12,7 +12,9 @@
 use std::path::{Path, PathBuf};
 
 use crate::application::conversation_search::{title_of, Found, Query, SearchReport};
-pub use crate::application::harness::hermes::{clash_id_of_title, TITLE_PREFIX};
+pub use crate::application::harness::hermes::{
+    clash_id_of_title, MessageRow, SubagentRow, TITLE_PREFIX,
+};
 use crate::domain::entities::AgentKind;
 use crate::infrastructure::fs::backend::encode_project_dir;
 
@@ -524,30 +526,125 @@ pub fn session_model(home: &Path, id: &str) -> Option<(String, String)> {
     Some((model, provider.trim().to_string()))
 }
 
-/// The user and assistant turns of a conversation, oldest first, as
-/// `(role, text, unix seconds)`.
-pub fn load_messages(home: &Path, chain: &[String]) -> Vec<(String, String, f64)> {
+/// How much of one tool result is read: a conversation shows whether it
+/// failed, never the whole of it.
+const TOOL_RESULT_CHARS: usize = 20_000;
+
+/// The names of `table`'s columns: older stores lack some.
+fn columns(conn: &rusqlite::Connection, table: &str) -> Vec<String> {
+    conn.prepare("SELECT name FROM pragma_table_info(?1)")
+        .and_then(|mut stmt| {
+            stmt.query_map([table], |r| r.get(0))
+                .map(|it| it.flatten().collect())
+        })
+        .unwrap_or_default()
+}
+
+/// The messages of a conversation, oldest first: its prompts and answers, the
+/// tool calls and their results.
+pub fn message_rows(home: &Path, chain: &[String]) -> Vec<MessageRow> {
     let Some(conn) = open(home) else {
         return Vec::new();
     };
+    let has = columns(&conn, "messages");
+    let text = |name: &str| {
+        if has.iter().any(|c| c == name) {
+            format!("COALESCE({name}, '')")
+        } else {
+            "''".to_string()
+        }
+    };
+    let sql = format!(
+        "SELECT id, role, \
+         CASE role WHEN 'tool' THEN substr(COALESCE(content, ''), 1, {TOOL_RESULT_CHARS}) \
+         ELSE COALESCE(content, '') END, \
+         {}, {}, {}, {}, COALESCE(timestamp, 0), {}, {} \
+         FROM messages WHERE session_id = ?1 AND active = 1 ORDER BY id",
+        text("tool_call_id"),
+        text("tool_name"),
+        text("tool_calls"),
+        text("finish_reason"),
+        text("display_kind"),
+        text("display_metadata"),
+    );
+    let read = |id: &String| -> rusqlite::Result<Vec<MessageRow>> {
+        let mut stmt = conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map([id], |r| {
+            let metadata: String = r.get(9)?;
+            Ok(MessageRow {
+                id: r.get(0)?,
+                role: r.get(1)?,
+                content: r.get(2)?,
+                tool_call_id: r.get(3)?,
+                tool_name: r.get(4)?,
+                tool_calls: r.get(5)?,
+                finish_reason: r.get(6)?,
+                at: r.get(7)?,
+                display_kind: r.get(8)?,
+                display_text: serde_json::from_str::<serde_json::Value>(&metadata)
+                    .ok()
+                    .and_then(|m| m["display_text"].as_str().map(str::to_string))
+                    .unwrap_or_default(),
+            })
+        })?;
+        Ok(rows.flatten().collect())
+    };
     let mut out = Vec::new();
     for id in chain {
-        let Ok(mut stmt) = conn.prepare(
-            "SELECT role, content, timestamp FROM messages WHERE session_id = ?1 \
-             AND role IN ('user', 'assistant') AND content IS NOT NULL AND content != '' \
-             AND active = 1 ORDER BY id",
-        ) else {
-            return out;
-        };
-        let rows: Vec<(String, String, f64)> = match stmt.query_map([id], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get(2)?))
-        }) {
-            Ok(it) => it.flatten().collect(),
-            Err(_) => Vec::new(),
-        };
-        out.extend(rows);
+        match read(id) {
+            Ok(rows) => out.extend(rows),
+            Err(e) => tracing::debug!("hermes: messages not read: {e}"),
+        }
     }
     out
+}
+
+/// The subagents a conversation started, oldest first.
+pub fn subagent_rows(home: &Path, chain: &[String]) -> Vec<SubagentRow> {
+    let Some(conn) = open(home) else {
+        return Vec::new();
+    };
+    let sql = "SELECT id, COALESCE(title, ''), COALESCE(model, ''), COALESCE(model_config, ''), \
+               started_at, ended_at IS NOT NULL FROM sessions \
+               WHERE source = 'subagent' AND parent_session_id = ?1 ORDER BY started_at, id";
+    let read = |id: &String| -> rusqlite::Result<Vec<SubagentRow>> {
+        let mut stmt = conn.prepare_cached(sql)?;
+        let rows = stmt.query_map([id], |r| {
+            let config: String = r.get(3)?;
+            Ok(SubagentRow {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                model: r.get(2)?,
+                handle: serde_json::from_str::<serde_json::Value>(&config)
+                    .ok()
+                    .and_then(|c| c["_subagent_id"].as_str().map(str::to_string))
+                    .unwrap_or_default(),
+                started_at: r.get(4)?,
+                ended: r.get(5)?,
+            })
+        })?;
+        Ok(rows.flatten().collect())
+    };
+    chain
+        .iter()
+        .flat_map(|id| read(id).unwrap_or_default())
+        .collect()
+}
+
+/// How many subagents each session row started, by its id.
+pub fn subagent_counts(home: &Path) -> std::collections::HashMap<String, usize> {
+    let Some(conn) = open(home) else {
+        return Default::default();
+    };
+    conn.prepare(
+        "SELECT parent_session_id, COUNT(*) FROM sessions \
+         WHERE source = 'subagent' AND parent_session_id IS NOT NULL GROUP BY 1",
+    )
+    .and_then(|mut stmt| {
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as usize)))
+            .map(|it| it.flatten().collect())
+    })
+    .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -850,9 +947,9 @@ mod tests {
         );
         assert_eq!(convs[0].row_id, "K");
         assert_eq!(first_prompt(dir.path(), "local-1"), "hello");
-        let msgs = load_messages(dir.path(), &convs[0].chain);
-        assert_eq!(msgs.len(), 2);
-        assert_eq!(msgs[1].0, "assistant");
+        let msgs = message_rows(dir.path(), &convs[0].chain);
+        assert_eq!(msgs.len(), 2, "an older store lacks the tool columns");
+        assert_eq!(msgs[1].role, "assistant");
         assert!(load_conversations(&dir.path().join("missing")).is_empty());
     }
 

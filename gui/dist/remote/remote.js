@@ -2616,7 +2616,7 @@
     const m = current();
     if (!m) return;
     const sid = view.id;
-    const r = await afterLive(() => call(m, sessionPath("keys", sid), { key: b.key }));
+    const r = await afterLive(() => (b.shown ? call(m, sessionPath("conv-key", sid), { key: b.key, shown: b.shown }) : call(m, sessionPath("keys", sid), { key: b.key })));
     if (view.kind !== "session" || view.id !== sid) return;
     say(r.ok ? `${b.label} sent ✓` : notSent(r, false), r.ok ? "ok" : "bad");
   }

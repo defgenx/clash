@@ -205,7 +205,13 @@ fn conversation(path: &Path) -> Vec<ConversationMessage> {
 /// OMP subagents: task-tool children written beside the parent transcript.
 fn subagents(session_file: &Path, project: &str, session_id: &str) -> Vec<Subagent> {
     use crate::domain::entities::SessionStatus;
-    let mut out: Vec<Subagent> = omp::subagent_files(session_file)
+    let files = omp::subagent_files(session_file);
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let parent = std::fs::read_to_string(session_file).unwrap_or_default();
+    let mut started = omp::started_subagents(parent.lines());
+    let mut out: Vec<Subagent> = files
         .into_iter()
         .map(|(agent_id, path)| {
             let head = omp::read_head(&path, 50);
@@ -229,13 +235,20 @@ fn subagents(session_file: &Path, project: &str, session_id: &str) -> Vec<Subage
                 Some(info) => (Some(info.name), info.parent_project),
                 None => (None, None),
             };
+            let asked = started.remove(&agent_id).unwrap_or_default();
             Subagent {
                 id: agent_id,
-                agent_type: String::new(),
+                agent_type: asked.agent_type,
+                tool_use_id: asked.step,
+                model: String::new(),
                 parent_session_id: session_id.to_string(),
                 project: project.to_string(),
                 last_modified,
-                summary: omp::display_summary(&meta),
+                summary: if asked.what.is_empty() {
+                    omp::display_summary(&meta)
+                } else {
+                    asked.what
+                },
                 file_path: meta.cwd,
                 is_running: !matches!(status, SessionStatus::Done),
                 status,

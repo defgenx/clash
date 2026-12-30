@@ -3,6 +3,8 @@
 //! file). A kill never touches the session's folder or worktree. The guard itself is
 //! `session_list::KillGuard`.
 
+use crate::application::agent_console::DraftBack;
+use crate::infrastructure::daemon::client::DaemonClient;
 use crate::infrastructure::hooks::{registry, write_session_status};
 
 /// Every id a session answers to. A PTY spawned before a `/clear` keeps the
@@ -115,12 +117,100 @@ pub fn is_alive(infos: &[crate::domain::entities::SessionInfo], session_id: &str
         .any(|i| i.session_id == session_id && i.is_alive)
 }
 
+/// How long the agent gets to clear its input box once asked to.
+const ASIDE_SETTLE: std::time::Duration = std::time::Duration::from_millis(700);
+const ASIDE_POLL: std::time::Duration = std::time::Duration::from_millis(30);
+
+/// Presses of one key that clears a line at a time: a longer draft stays.
+const ASIDE_PRESSES: usize = 60;
+/// The message is drawn in the input box, then leaves it: looked at sooner,
+/// an empty box may be the one from before.
+const BACK_AFTER: std::time::Duration = std::time::Duration::from_millis(250);
+/// How long the message gets to leave the box before the draft stays aside.
+const BACK_SETTLE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// A draft put aside, to bring back once the message is written.
+#[must_use = "the draft stays aside until `bring_back`"]
+#[derive(Default)]
+pub struct Aside(Option<DraftBack>);
+
+/// Put what is typed and not sent in the session's input box aside, before a
+/// message is pasted there: the two would be sent as one
+/// (`AgentConsole::draft_aside`).
+pub async fn set_draft_aside(
+    daemon: &mut DaemonClient,
+    session_id: &str,
+    agent: crate::domain::entities::AgentKind,
+) -> std::io::Result<Aside> {
+    let nothing = Ok(Aside(None));
+    let Some(how) = crate::application::agent_console::console(agent).draft_aside() else {
+        return nothing;
+    };
+    let Some(mut left) = daemon.screen(session_id).await?.1.draft else {
+        return nothing;
+    };
+    for key in how.put {
+        for _ in 0..ASIDE_PRESSES {
+            daemon.send_input(session_id, key).await?;
+            match draft_after(daemon, session_id, &left).await? {
+                None => return Ok(Aside(how.back)),
+                // The key takes no more of it: the next one may.
+                Some(same) if same == left => break,
+                Some(less) => left = less,
+            }
+        }
+    }
+    tracing::warn!("the text in {session_id}'s input box could not be put aside");
+    nothing
+}
+
+/// The draft once it is no longer `was`, or `was` when nothing changed it.
+async fn draft_after(
+    daemon: &mut DaemonClient,
+    session_id: &str,
+    was: &str,
+) -> std::io::Result<Option<String>> {
+    let until = std::time::Instant::now() + ASIDE_SETTLE;
+    loop {
+        tokio::time::sleep(ASIDE_POLL).await;
+        let now = daemon.screen(session_id).await?.1.draft;
+        if now.as_deref() != Some(was) || std::time::Instant::now() >= until {
+            return Ok(now);
+        }
+    }
+}
+
+impl Aside {
+    /// Bring the draft back into the box the message has left. The message is
+    /// written by then, so a failure is only logged.
+    pub async fn bring_back(self, daemon: &mut DaemonClient, session_id: &str) {
+        let Some(back) = self.0 else {
+            return;
+        };
+        tokio::time::sleep(BACK_AFTER).await;
+        let until = std::time::Instant::now() + BACK_SETTLE;
+        while std::time::Instant::now() < until {
+            tokio::time::sleep(ASIDE_POLL).await;
+            let Ok((lines, view)) = daemon.screen(session_id).await else {
+                break;
+            };
+            if view.draft.is_none() && (back.ready)(&lines) {
+                if daemon.send_input(session_id, back.key).await.is_ok() {
+                    return;
+                }
+                break;
+            }
+        }
+        tracing::warn!("the text put aside in {session_id} was not brought back");
+    }
+}
+
 /// Write each taken follow-up into its session's PTY, as a bracketed paste
 /// and one CR (`prompt_queue::pty_paste`). Returns each with its error, if
 /// the write failed; the entry is already off the queue either way. A session
 /// whose process is gone is an error: the daemon takes input for it silently.
 pub async fn deliver_follow_ups(
-    daemon: &mut crate::infrastructure::daemon::client::DaemonClient,
+    daemon: &mut DaemonClient,
     due: Vec<crate::application::prompt_queue::Due>,
 ) -> Vec<(crate::application::prompt_queue::Due, Option<String>)> {
     let mut out = Vec::with_capacity(due.len());
@@ -134,12 +224,20 @@ pub async fn deliver_follow_ups(
                 Err(std::io::Error::other("the session has stopped"))
             }
             _ => {
-                daemon
+                let aside = set_draft_aside(daemon, &d.session_id, d.agent)
+                    .await
+                    .unwrap_or_else(|e| {
+                        tracing::warn!("{}'s input box was not read: {e}", d.session_id);
+                        Aside::default()
+                    });
+                let sent = daemon
                     .send_input(
                         &d.session_id,
                         &crate::application::prompt_queue::pty_paste(&d.text),
                     )
-                    .await
+                    .await;
+                aside.bring_back(daemon, &d.session_id).await;
+                sent
             }
         };
         let error = sent.err().map(|e| {

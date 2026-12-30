@@ -373,6 +373,67 @@ pub fn read_head(path: &Path, n: usize) -> Vec<String> {
         .collect()
 }
 
+/// What a session's transcript says of a subagent it started.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Started {
+    /// The step that started it (`activity::subagent_call_id`).
+    pub step: String,
+    pub agent_type: String,
+    pub what: String,
+}
+
+/// The subagents the `task` calls of a transcript started, by id: the name
+/// the call gives one, or the id its result lists it under.
+pub fn started_subagents<'a>(
+    lines: impl IntoIterator<Item = &'a str>,
+) -> std::collections::HashMap<String, Started> {
+    use crate::application::activity::{handed_over, subagent_call_id};
+    let mut started = std::collections::HashMap::new();
+    let mut by_call: Vec<(String, usize, Started)> = Vec::new();
+    // Parsed only where a call or a result can name one: a transcript is long.
+    let named = |l: &&str| l.contains("\"task\"");
+    for line in lines.into_iter().filter(named) {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        let msg = &v["message"];
+        if msg["role"] == "toolResult" {
+            let call = msg["toolCallId"].as_str().unwrap_or("");
+            for p in msg["details"]["progress"].as_array().into_iter().flatten() {
+                let at = p["index"].as_u64().unwrap_or(0) as usize;
+                let same = by_call.iter().position(|(c, n, _)| c == call && *n == at);
+                if let (Some(i), Some(id)) = (same, p["id"].as_str()) {
+                    started.insert(id.to_string(), by_call.swap_remove(i).2);
+                }
+            }
+            continue;
+        }
+        for item in msg["content"].as_array().into_iter().flatten() {
+            if item["type"] != "toolCall" {
+                continue;
+            }
+            let call = item["id"].as_str().unwrap_or("");
+            let handed = handed_over(item["name"].as_str().unwrap_or(""), &item["arguments"]);
+            for (n, h) in handed.into_iter().enumerate() {
+                let it = Started {
+                    step: subagent_call_id(call, n),
+                    agent_type: h.agent_type,
+                    what: h.what,
+                };
+                // Its result may list it under another id than its name.
+                by_call.push((call.to_string(), n, it.clone()));
+                if !h.name.is_empty() {
+                    started.insert(h.name, it);
+                }
+            }
+        }
+    }
+    started
+}
+
+/// A log of the files a session changed, beside its subagents' transcripts.
+const CHANGES_LOG: &str = "changes";
+
 /// Subagent transcripts: `<session file minus .jsonl>/<agent-id>.jsonl`.
 pub fn subagent_files(session_file: &Path) -> Vec<(String, PathBuf)> {
     let dir = session_file.with_extension("");
@@ -386,6 +447,7 @@ pub fn subagent_files(session_file: &Path) -> Vec<(String, PathBuf)> {
             .file_name()
             .and_then(|n| n.to_str())
             .and_then(|n| n.strip_suffix(".jsonl"))
+            .filter(|stem| *stem != CHANGES_LOG)
         {
             out.push((stem.to_string(), path.clone()));
         }
@@ -397,6 +459,45 @@ pub fn subagent_files(session_file: &Path) -> Vec<(String, PathBuf)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_subagent_is_known_by_its_name_or_the_id_its_call_answers_with() {
+        let call = |id: &str, arguments: serde_json::Value| {
+            serde_json::json!({"type":"message","message":{"role":"assistant","content":[
+                {"type":"toolCall","id":id,"name":"task","arguments":arguments}]}})
+            .to_string()
+        };
+        let lines = [
+            call(
+                "c1",
+                serde_json::json!({"agent":"scout","name":"Flags","i":"Exploring flags","task":"READ-ONLY"}),
+            ),
+            call(
+                "c2",
+                serde_json::json!({"context":"# Goal","tasks":[{"task":"Review A"},{"task":"Review B"}]}),
+            ),
+            serde_json::json!({"type":"message","message":{"role":"toolResult","toolCallId":"c2",
+                "toolName":"task","details":{"progress":[{"index":1,"id":"Task1"}]}}})
+            .to_string(),
+        ];
+        let started = started_subagents(lines.iter().map(String::as_str));
+        assert_eq!(
+            started["Flags"],
+            Started {
+                step: "c1".into(),
+                agent_type: "scout".into(),
+                what: "Exploring flags".into(),
+            }
+        );
+        assert_eq!(
+            (
+                started["Task1"].step.as_str(),
+                started["Task1"].what.as_str()
+            ),
+            ("c2#1", "Review B")
+        );
+        assert_eq!(started.len(), 2);
+    }
 
     #[test]
     fn a_seed_is_omps_newsession_shape() {

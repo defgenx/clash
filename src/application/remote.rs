@@ -1075,6 +1075,11 @@ pub fn team_start(
     })
 }
 
+/// `?above=1` of a question read: with the scrollback over the screen.
+pub fn above_query(query: &str) -> bool {
+    query.split('&').any(|pair| pair == "above=1")
+}
+
 /// `?after=<hash>&wait=<secs>` of a screen watch: the hash the device shows
 /// (a hex fingerprint, anything else ignored) and how long to hold the
 /// answer — 10 s by default once there is a hash, at once without one.
@@ -1155,6 +1160,10 @@ pub struct ScreenPrompt {
     /// The cursor is in a typed option: keys are text there.
     #[serde(default)]
     pub editing: bool,
+    /// Its options carry no number: one is reached by moving the cursor
+    /// (`conversation_input::key_writes`).
+    #[serde(default)]
+    pub walk: bool,
 }
 
 /// How one agent CLI draws its dialogs (`AgentConsole::dialog`).
@@ -1174,6 +1183,9 @@ pub struct DialogShape {
     /// A checkbox list with no confirming row: Enter confirms it from any
     /// row, and the card calls that action this.
     pub enter_confirms: Option<&'static str>,
+    /// Its dialogs are titled boxes whose options carry no number
+    /// ([`listed_prompt`]).
+    pub listed: bool,
 }
 
 impl DialogShape {
@@ -1186,6 +1198,7 @@ impl DialogShape {
             editing: None,
             question_mark: None,
             enter_confirms: None,
+            listed: false,
         }
     }
 }
@@ -1287,6 +1300,159 @@ struct Run {
 /// something (ends in `?`). An answer that ends in a numbered list has
 /// neither.
 pub fn screen_prompt(lines: &[String], shape: &DialogShape) -> Option<ScreenPrompt> {
+    numbered_prompt(lines, shape).or_else(|| listed_prompt(lines, shape))
+}
+
+/// Where the last titled box (`╭─ Title ─…╮ … ╰…╯`) of a screen starts and
+/// ends. A box of output (`╭─── Output ─`) is none.
+pub fn titled_box(lines: &[String]) -> Option<(usize, usize)> {
+    let end = lines
+        .iter()
+        .rposition(|l| l.trim_start().starts_with('╰'))?;
+    let start = lines[..end]
+        .iter()
+        .rposition(|l| l.trim_start().starts_with('╭'))?;
+    lines[start]
+        .trim_start()
+        .starts_with("╭─ ")
+        .then_some((start, end))
+}
+
+/// The title a box's top edge carries.
+pub fn box_title(edge: &str) -> &str {
+    edge.trim_matches(|c: char| RULE_CHARS.contains(c) || "┬┐".contains(c) || c.is_whitespace())
+}
+
+/// Whether a row says Esc closes what is shown (`⎋ to close`): a panel you
+/// opened, not a question.
+pub fn leaves_on_esc(row: &str) -> bool {
+    row.split('⎋').skip(1).any(|after| {
+        after
+            .trim_start()
+            .trim_start_matches("to ")
+            .starts_with("close")
+    })
+}
+
+/// The state an option's mark gives it (`☑ Apple`), and its text. A radio
+/// button has none: picking it answers.
+fn ticked(text: &str) -> (Option<bool>, &str) {
+    let mut chars = text.chars();
+    let state = match chars.next() {
+        Some('☐') => Some(false),
+        Some('☑') => Some(true),
+        Some('○' | '◉') => None,
+        _ => return (None, text),
+    };
+    (state, chars.as_str().trim_start())
+}
+
+/// The question of a titled box whose options carry no number, the
+/// highlighted one marked: a radio or checkbox list, or a permission with its
+/// keys under a rule. Options are numbered here by their place.
+fn listed_prompt(lines: &[String], shape: &DialogShape) -> Option<ScreenPrompt> {
+    if !shape.listed {
+        return None;
+    }
+    let (start, end) = titled_box(lines)?;
+    let below = lines[end + 1..].iter().filter(|l| !l.trim().is_empty());
+    let rows = &lines[start + 1..end];
+    if below.count() > ROWS_UNDER_DIALOG || rows.iter().any(|r| leaves_on_esc(r)) {
+        return None;
+    }
+    let foot = rows.iter().position(|r| r.trim_start().starts_with('├'));
+    let marks = ['○', '◉', '☐', '☑', '✓'];
+    let keyed = foot.is_some_and(|at| rows[at..].iter().any(|r| r.contains('⎋')));
+    let boxed = |r: &String| {
+        unboxed(r)
+            .trim_start_matches(shape.markers)
+            .trim_start()
+            .starts_with(marks)
+    };
+    if !keyed && !rows.iter().any(boxed) {
+        return None;
+    }
+    let rows = &rows[..foot.unwrap_or(rows.len())];
+    let cursor = rows.iter().rposition(|r| marked(r, shape.markers))?;
+    let col = indent(&rows[cursor], shape.markers);
+    let within = |r: &String| !unboxed(r).is_empty() && indent(r, shape.markers) >= col;
+    let first = rows[..cursor]
+        .iter()
+        .rposition(|r| !within(r))
+        .map_or(0, |i| i + 1);
+    let last = rows[cursor..]
+        .iter()
+        .position(|r| !within(r))
+        .map_or(rows.len(), |i| cursor + i);
+    let title = box_title(&lines[start]);
+    let steps = shape.steps.is_some_and(|words| title.contains(words));
+    let mut out = ScreenPrompt {
+        steps,
+        walk: true,
+        ..ScreenPrompt::default()
+    };
+    for (at, row) in rows.iter().enumerate().take(last).skip(first) {
+        let text = unboxed(row).trim_start_matches(shape.markers).trim_start();
+        if indent(row, shape.markers) > col {
+            if let Some(choice) = out.choices.last_mut() {
+                choice.detail = format!("{} {text}", choice.detail).trim().to_string();
+            }
+            continue;
+        }
+        if at == cursor {
+            out.cursor = Some(out.choices.len());
+        }
+        let (checked, text) = ticked(text);
+        // `Other: type your own`, or what was typed there.
+        let (label, said) = match text.split_once(':') {
+            Some((label, said)) if shape.typed.is_some_and(|typed| typed(label)) => {
+                (label, said.trim())
+            }
+            _ => (text, ""),
+        };
+        out.choices.push(PromptChoice {
+            key: (out.choices.len() + 1).to_string(),
+            label: label.to_string(),
+            detail: if said == "type your own" { "" } else { said }.to_string(),
+            checked,
+            typed: label.len() < text.len(),
+        });
+    }
+    let confirms = |r: &String| unboxed(r).trim_start_matches(shape.markers).trim() == "Submit";
+    if out.choices.len() == 1 && confirms(&rows[cursor]) {
+        // Every question answered: only the confirming row is left.
+        out.choices.clear();
+        out.action = Some("Submit".into());
+    } else if !steps && out.choices.iter().any(|c| c.checked.is_some()) {
+        out.action = rows[last..].iter().any(confirms).then(|| "Submit".into());
+    }
+    let mut above: Vec<&str> = rows[..first]
+        .iter()
+        .rev()
+        .map(|r| unboxed(r))
+        .filter(|r| !r.is_empty())
+        .take(ABOUT_ROWS)
+        .collect();
+    out.question = above
+        .first()
+        .filter(|q| q.ends_with('?') && !out.choices.is_empty())
+        .map(|q| q.to_string());
+    above.push(title);
+    above.reverse();
+    out.about = above.join("\n").chars().take(ABOUT_CHARS).collect();
+    out.editing = out
+        .cursor
+        .and_then(|at| out.choices.get(at))
+        .is_some_and(|c| c.typed);
+    Some(out)
+}
+
+/// Rows an agent keeps under a dialog: what it is doing, its input box and
+/// its status line.
+const ROWS_UNDER_DIALOG: usize = 10;
+
+/// [`screen_prompt`] of a dialog whose options are numbered.
+fn numbered_prompt(lines: &[String], shape: &DialogShape) -> Option<ScreenPrompt> {
     let tail = &lines[lines.len().saturating_sub(20)..];
     let mut best: Option<(usize, Run)> = None;
     let mut run = Run::default();
@@ -1393,6 +1559,7 @@ pub fn screen_prompt(lines: &[String], shape: &DialogShape) -> Option<ScreenProm
         action: run.action,
         steps: footer(shape.steps),
         editing: footer(shape.editing),
+        walk: false,
         choices: run.choices,
     })
 }
@@ -1721,6 +1888,7 @@ mod device_tests {
             (Some("0f1e".into()), MAX_WATCH_SECS)
         );
         // No hash: answer at once, whatever wait says.
+        assert!(above_query("after=0f1e&above=1") && !above_query("above=yes"));
         assert_eq!(watch_query("wait=9"), (None, 0));
         assert_eq!(watch_query("after=not-hex&wait=9"), (None, 0));
         assert_eq!(watch_query(""), (None, 0));
@@ -2386,6 +2554,89 @@ mod tests {
         assert_eq!(keys, ["1", "2", "3"]);
         assert_eq!(p.choices[0].label, "Yes");
         assert_eq!(p.choices[2].label, "No, and tell Claude what to do (esc)");
+    }
+
+    /// OMP's dialogs: options without numbers, in a titled box.
+    fn listed(rows: &str) -> Option<ScreenPrompt> {
+        use crate::application::agent_console::console;
+        let shape = console(crate::domain::entities::AgentKind::Omp).dialog();
+        screen_prompt(&lines(rows), &shape)
+    }
+
+    const UNDER: &str = "\n\n  ⎋ Asking\n──────── ⏱ 13:48 ─\n❯\n────────\n ❓ 8s · host · x";
+
+    #[test]
+    fn a_list_without_numbers_reads_as_a_question_by_its_marks() {
+        let rows = "╭─ Ask ────────╮\n│ Which fruits?   │\n│   ☑ Apple   │\n│ ❯ ☐ Pear   │\n│   ☑ Other: fig   │\n│\n│   Submit   │\n╰──────╯";
+        let p = listed(&format!("{rows}{UNDER}")).unwrap();
+        assert_eq!(p.question.as_deref(), Some("Which fruits?"));
+        let read: Vec<_> = p
+            .choices
+            .iter()
+            .map(|c| {
+                (
+                    c.key.as_str(),
+                    c.label.as_str(),
+                    c.detail.as_str(),
+                    c.checked,
+                    c.typed,
+                )
+            })
+            .collect();
+        assert_eq!(
+            read,
+            [
+                ("1", "Apple", "", Some(true), false),
+                ("2", "Pear", "", Some(false), false),
+                ("3", "Other", "fig", Some(true), true),
+            ]
+        );
+        assert_eq!((p.cursor, p.action.as_deref()), (Some(1), Some("Submit")));
+        assert!(p.walk && !p.steps && !p.editing);
+        // The same box once answered marks no row: nothing is asked.
+        assert_eq!(listed(&rows.replace('❯', " ")), None);
+    }
+
+    #[test]
+    fn a_dialog_of_several_questions_shows_the_one_under_the_cursor() {
+        let p = listed(&format!(
+            "╭─ Ask · 1 of 2 answered ──╮\n│ ✓ Which color?\n│    Red   ✓ Blue\n│\n│ Which size?\n│   ○ Small\n│ ❯ ○ Other:  type your own\n│\n│   Submit\n╰────╯{UNDER}"
+        ))
+        .unwrap();
+        assert_eq!(p.question.as_deref(), Some("Which size?"));
+        assert_eq!(p.choices.len(), 2);
+        assert_eq!(p.choices[0].checked, None, "a radio button answers at once");
+        assert!(p.steps && p.editing && p.action.is_none());
+        let done = listed(&format!(
+            "╭─ Ask · 2 of 2 answered ──╮\n│ ✓ Which color?\n│    Red   ✓ Blue\n│\n│ ❯ Submit\n╰────╯{UNDER}"
+        ))
+        .unwrap();
+        assert!(done.choices.is_empty() && done.question.is_none());
+        assert_eq!(done.action.as_deref(), Some("Submit"));
+        assert!(done.about.contains("✓ Which color?"));
+    }
+
+    #[test]
+    fn a_permission_box_is_a_question_and_a_panel_is_not() {
+        let p = listed(&format!(
+            "╭─ Allow tool: bash ──╮\n│ Command: touch a\n│ ❯ Approve\n│   Approve bash for this session\n│   Deny\n├────┤\n│ ⏎ select · ⎋ deny\n╰────╯{UNDER}"
+        ))
+        .unwrap();
+        assert_eq!(p.about, "Allow tool: bash\nCommand: touch a");
+        assert_eq!(
+            p.choices
+                .iter()
+                .map(|c| c.label.as_str())
+                .collect::<Vec<_>>(),
+            ["Approve", "Approve bash for this session", "Deny"]
+        );
+        for panel in [
+            "╭─ Settings ──╮\n│ ❯ ☑ Theme\n├───┤\n│ ⏎ change · ⎋ to close\n╰───╯",
+            "╭─ Models ─┬──╮\n│ ❯ All models │ x\n│ ⎋ close\n╰───╯",
+            "╭─── Output ──╮\n│ ❯ ○ not a dialog\n╰───╯",
+        ] {
+            assert_eq!(listed(panel), None, "{panel}");
+        }
     }
 
     #[test]

@@ -471,7 +471,12 @@ impl PtySession {
             Ok(p) => {
                 let screen = p.screen();
                 let (rows, cols) = screen.size();
+                let text: Vec<String> = screen.rows(0, cols).collect();
                 super::protocol::ScreenView {
+                    draft: crate::application::conversation_input::input_draft(
+                        &text,
+                        screen.cursor_position(),
+                    ),
                     ansi: base64::engine::general_purpose::STANDARD
                         .encode(screen.contents_formatted()),
                     cols,
@@ -754,7 +759,7 @@ fn detect_claude_status(screen_text: &str, last_output_at: u64) -> &'static str 
 /// Every agent's marker for the highlighted option of a dialog.
 const CHOICE_MARKERS: [char; 3] = ['❯', '→', '›'];
 
-/// A numbered dialog is on screen (`remote::screen_prompt`, the shape the
+/// A dialog is on screen (`remote::screen_prompt`, the shape the
 /// Conversation view's question card reads) and no turn is running above it.
 /// No hook reports an agent's own question, and a silent screen would
 /// otherwise read as "waiting" — which the prompt queue delivers into.
@@ -763,7 +768,10 @@ fn asks_a_question(screen_text: &str, lines: &[&str]) -> bool {
         return false;
     }
     let rows: Vec<String> = screen_text.lines().map(str::to_string).collect();
-    let shape = crate::application::remote::DialogShape::of(&CHOICE_MARKERS);
+    let shape = crate::application::remote::DialogShape {
+        listed: true,
+        ..crate::application::remote::DialogShape::of(&CHOICE_MARKERS)
+    };
     crate::application::remote::screen_prompt(&rows, &shape).is_some()
 }
 

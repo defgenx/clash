@@ -1421,6 +1421,7 @@ impl App {
                 external: &self.state.externally_opened,
                 agents: &self.agents,
                 base: self.backend.base_dir().to_path_buf(),
+                sessions: &self.state.store.sessions,
             };
             let changed = self
                 .keepers
@@ -2561,6 +2562,7 @@ struct TuiKeeperHost<'a> {
     external: &'a HashSet<String>,
     agents: &'a crate::infrastructure::agent::Agents,
     base: PathBuf,
+    sessions: &'a [crate::domain::entities::Session],
 }
 
 impl crate::infrastructure::keeper_driver::KeeperHost for TuiKeeperHost<'_> {
@@ -2576,11 +2578,17 @@ impl crate::infrastructure::keeper_driver::KeeperHost for TuiKeeperHost<'_> {
         if self.queue.count(sid) > 0 {
             return Ok(false);
         }
-        self.daemon
-            .send_input(sid, bytes)
-            .await
-            .map(|()| true)
-            .map_err(|e| e.to_string())
+        let aside = match self.sessions.iter().find(|s| s.id == sid) {
+            Some(s) => {
+                crate::infrastructure::session_ops::set_draft_aside(self.daemon, sid, s.agent)
+                    .await
+                    .map_err(|e| e.to_string())?
+            }
+            None => Default::default(),
+        };
+        let sent = self.daemon.send_input(sid, bytes).await;
+        aside.bring_back(self.daemon, sid).await;
+        sent.map(|()| true).map_err(|e| e.to_string())
     }
 
     async fn start(

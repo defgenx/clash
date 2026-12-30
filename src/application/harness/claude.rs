@@ -7,7 +7,8 @@ use super::{
     push_presets, AgentModels, Enforces, Harness, ModelOption, StatusReport,
 };
 use crate::application::agent_console::{
-    AgentConsole, EffortSwitch, Interjection, ModeChoice, ModeSwitch, ModeVia, ModelSwitch,
+    AgentConsole, DraftAside, EffortSwitch, Interjection, ModeChoice, ModeSwitch, ModeVia,
+    ModelSwitch, PanelShape,
 };
 use crate::application::autonomy::{exact, nearest, Autonomy, Mapping};
 use crate::application::remote::DialogShape;
@@ -385,9 +386,23 @@ impl AgentConsole for Claude {
         "Claude Code"
     }
 
+    /// Ctrl+S stashes the prompt, and Claude Code puts it back by itself. On
+    /// an empty box it would bring an older one back.
+    fn draft_aside(&self) -> Option<DraftAside> {
+        Some(DraftAside {
+            put: &[b"\x13"],
+            back: None,
+        })
+    }
+
+    /// Its transcript records what a command printed.
+    fn prints_answers(&self) -> bool {
+        false
+    }
+
     /// The input box's own since 2.1.358; `▔` in older versions.
-    fn panel_rules(&self) -> &'static [char] {
-        &['▔', '─']
+    fn panel(&self) -> Option<PanelShape> {
+        Some(PanelShape::Ruled(&['▔', '─']))
     }
 
     fn builtins(&self) -> &'static [(&'static str, &'static str)] {

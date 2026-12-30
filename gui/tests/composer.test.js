@@ -9,7 +9,7 @@ const path = require("node:path");
 // What the backend reports for each agent (the `caps` of `get_session_turns`).
 const REPORTED = {
   claude: { label: "Claude Code", interject: true, interjectVia: "type", blocked: null, mode: { key: "shift-tab", chord: "shift+Tab", label: "⇧⇥ Mode", title: "Cycle the mode" }, stopKey: "esc" },
-  omp: { label: "OMP", interject: false, interjectVia: null, blocked: null, mode: { key: "alt-shift-p", chord: "alt+shift+KeyP", label: "⌥⇧P Mode", title: "Toggle plan mode" }, stopKey: "esc" },
+  omp: { label: "OMP", interject: true, interjectVia: "type", screenPanels: true, printsAnswers: true, blocked: null, mode: { key: "alt-shift-p", chord: "alt+shift+KeyP", label: "⌥⇧P Mode", title: "Toggle plan mode" }, stopKey: "esc" },
   hermes: { label: "Hermes", interject: true, interjectVia: "command", blocked: null, mode: { command: "yolo", chord: "shift+Tab", label: "⇧⇥ Mode", title: "Toggle YOLO mode" }, stopKey: "ctrl-c", stopGuardMs: 2000 },
 };
 const caps = (agent) => c.agentCaps(agent, REPORTED[agent]);
@@ -186,7 +186,7 @@ test("idle sends, working sends into the turn for Claude Code and queues elsewhe
   assert.deepEqual([steer.primary.label, steer.alt.label], ["Queue", "Interject now"], "a command is not plain typing: it stays the other choice");
   assert.equal(c.sendMode({ session: sess({ status: "Thinking" }), caps: { ...caps("claude"), blocked: "stopped" } }).primary.when, "auto", "nothing is typed into a session with no PTY");
   assert.match(c.altTitle(c.sendMode({ session: sess({ status: "Thinking" }), caps: caps("claude") }), caps("claude")), /idle/);
-  assert.equal(c.sendMode({ session: sess({ status: "Thinking", agent: "omp" }), caps: caps("omp") }).alt, null, "OMP reports no interject");
+  assert.equal(c.sendMode({ session: sess({ status: "Thinking", agent: "omp" }), caps: caps("omp") }).primary.when, "now", "OMP takes it mid-turn, as in its terminal");
   assert.equal(c.sendMode({ session: sess({ status: "Thinking", agent: "hermes" }), caps: caps("hermes") }).alt.when, "now", "Hermes interjects through /steer");
   assert.match(c.altTitle(steer, caps("hermes")), /own command/);
   assert.equal(c.sendMode({ session: sess({ status: "Thinking" }) }).alt, null, "until the backend has reported, nothing is offered");
@@ -290,6 +290,18 @@ test("the question card has one choice per numbered option, in order", () => {
   assert.equal(c.questionView({ prompt: { question: "x", choices: [] } }), null);
   assert.equal(c.questionView({ prompt: { question: "x", choices: [{ key: "enter", label: "y" }] } }), null, "only digits answer");
   assert.equal(c.questionView(null), null);
+});
+
+test("a dialog whose questions are all answered still offers the row that sends them", () => {
+  const v = c.questionView({ prompt: { question: null, about: "✓ Which color?", choices: [], action: "Submit", walk: true } });
+  assert.deepEqual([v.choices.length, v.range, v.action, v.multi], [0, "", "Submit", false]);
+  assert.equal(c.questionHint(v), "", "no key to press on the card");
+});
+
+test("sending again ends what a command printed, not a panel the terminal holds", () => {
+  const next = c.panelsRest([{ id: "a", live: true, lines: [] }, { id: "b", live: true, screen: true, lines: [] }]);
+  assert.deepEqual(next.map((p) => p.live), [false, true]);
+  assert.deepEqual(c.panelsRest(null), []);
 });
 
 test("a question's view carries descriptions, ticks, the typed option and how it is confirmed", () => {
@@ -529,8 +541,8 @@ test("only a node never seen before animates in, and the first paint animates no
 });
 
 test("the send mode follows the reported capability, not the agent's name", () => {
-  const omp = { ...REPORTED.omp, interject: true };
-  assert.ok(c.sendMode({ session: sess({ status: "Thinking", agent: "omp" }), caps: c.agentCaps("omp", omp) }).alt);
+  assert.ok(c.sendMode({ session: sess({ status: "Thinking", agent: "omp" }), caps: c.agentCaps("omp", REPORTED.omp) }).alt);
+  assert.equal(c.sendMode({ session: sess({ status: "Thinking", agent: "omp" }), caps: c.agentCaps("omp", { ...REPORTED.omp, interject: false }) }).alt, null);
   assert.equal(c.sendMode({ session: sess({ status: "Thinking" }), caps: c.agentCaps("claude", { ...REPORTED.claude, interject: false }) }).alt, null);
 });
 
@@ -565,7 +577,8 @@ test("key hints name only the keys that do something here", () => {
   assert.match(c.keyHints(caps("claude"), working), /⌥↵ queue/);
   assert.match(c.keyHints(caps("hermes"), c.sendMode({ session: sess({ status: "Thinking", agent: "hermes" }), caps: caps("hermes") })), /⌥↵ interject/);
   assert.doesNotMatch(c.keyHints(caps("claude"), c.sendMode({ session: sess(), caps: caps("claude") })), /⌥↵/);
-  assert.doesNotMatch(c.keyHints(caps("omp"), c.sendMode({ session: sess({ status: "Thinking", agent: "omp" }), caps: caps("omp") })), /interject/);
+  const none = { ...caps("omp"), interject: false, interjectVia: null };
+  assert.doesNotMatch(c.keyHints(none, c.sendMode({ session: sess({ status: "Thinking", agent: "omp" }), caps: none })), /interject/);
   assert.equal(c.keyHints(caps("claude"), c.sendMode({ session: null })), "", "a session that is gone has no keys to teach");
 });
 
@@ -732,6 +745,8 @@ test("a command's panel is what it added to the screen, down to the input box", 
   assert.deepEqual(c.panelLines(before, before), []);
   assert.deepEqual(c.panelLines(before, [...before.slice(0, 3), "❯ ", ...before.slice(4)]), []);
   assert.deepEqual(c.panelLines(null, null), []);
+  // The command's echo alone is no answer yet.
+  assert.deepEqual(c.panelLines(before, ["banner", "❯ /usage", "", ...before.slice(2)]), []);
   assert.equal(c.panelLines([], Array.from({ length: 400 }, (_, i) => `line ${i}`)).length, 120);
 });
 
@@ -863,4 +878,12 @@ test("a message in the agent's own queue is shown from there, and never dropped 
   assert.deepEqual(c.waitingView(waiting, [], true), waiting);
   assert.deepEqual(c.waitingView(waiting, [], false), [], "its queue went with its process");
   assert.deepEqual(c.waitingView([{ at: t0, text: "/model opus" }], [{ text: "/model opus", at: t0 }], true), [], "a chip's own command");
+});
+
+test("the terminal's draft shows once two reads in a row found it", () => {
+  const one = c.terminalDraft("", { draft: "half a thought" });
+  assert.deepEqual(one, { read: "half a thought", shown: "" });
+  assert.equal(c.terminalDraft(one.read, { draft: "half a thought" }).shown, "half a thought");
+  assert.equal(c.terminalDraft(one.read, { draft: null }).shown, "");
+  assert.deepEqual(c.terminalDraft("x", null), { read: "", shown: "" });
 });

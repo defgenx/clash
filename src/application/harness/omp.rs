@@ -2,9 +2,11 @@
 
 use super::{builtin_names, plain_token, Harness, ModelOption, StatusReport};
 use crate::application::agent_console::{
-    status_parts, AgentConsole, EffortSwitch, ModeChoice, ModeSwitch, ModeVia, ModelSwitch,
+    status_parts, AgentConsole, DraftAside, DraftBack, EffortSwitch, Interjection, ModeChoice,
+    ModeSwitch, ModeVia, ModelSwitch, PanelShape,
 };
 use crate::application::autonomy::{exact, nearest, Autonomy, Mapping};
+use crate::application::remote::{leaves_on_esc, DialogShape};
 use crate::domain::entities::AgentKind;
 
 pub struct Omp;
@@ -232,9 +234,36 @@ impl AgentConsole for Omp {
         BUILTINS
     }
 
-    /// Its editor runs a built-in slash command on submit, streaming or not.
-    fn commands_mid_turn(&self) -> bool {
-        true
+    /// Enter while it works steers the turn: it reads the message after the
+    /// tool call under way.
+    fn interjection(&self) -> Interjection {
+        Interjection::Typed
+    }
+
+    /// Ctrl+U and Ctrl+K cut what is before and after the cursor, line by
+    /// line, into one text that Ctrl+Y puts back.
+    fn draft_aside(&self) -> Option<DraftAside> {
+        Some(DraftAside {
+            put: &[b"\x15", b"\x0b"],
+            back: Some(DraftBack {
+                key: b"\x19",
+                ready: |_| true,
+            }),
+        })
+    }
+
+    fn panel(&self) -> Option<PanelShape> {
+        Some(PanelShape::Boxed(leaves_on_esc))
+    }
+
+    /// Its `ask` and permission dialogs list options without numbers.
+    fn dialog(&self) -> DialogShape {
+        DialogShape {
+            typed: Some(|label| label == "Other"),
+            steps: Some(" answered"),
+            listed: true,
+            ..DialogShape::of(self.choice_markers())
+        }
     }
 
     /// Alt+Shift+P toggles plan mode; Shift+Tab is its thinking level, which

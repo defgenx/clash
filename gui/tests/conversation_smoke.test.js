@@ -96,11 +96,13 @@ const FUNCTIONS = [
   "convModeChord", "convScreen", "convPanelDue", "convPanelFollow", "convQuestionSync", "convPanelOpen", "convPanelWatch", "convPanelExpect", "convPanelsSync", "convTitleSync", "convChipSend", "convPanelEl", "convPanelClose", "convPanelCloseBtn", "convPanelBarPaint",
   "convAnswer",
   "convChoice",
+  "convChoiceBox",
   "convTypedChoice",
   "convDialog",
   "convDialogSend",
   "convTailPaint",
   "convWaiting",
+  "convDraftSync",
   "convSettlePending",
   "convLiveTick",
   "convGlyphEl",
@@ -145,8 +147,8 @@ const CARDS = [
 // What the backend reports for each agent, on every `get_session_turns` reply.
 const REPORTED = {
   claude: { label: "Claude Code", interject: true, interjectVia: "type", blocked: null, mode: { key: "shift-tab", chord: "shift+Tab", label: "⇧⇥ Mode", title: "Cycle the mode", modes: [{ name: "manual mode", label: "Manual", detail: "asks" }, { name: "plan mode", label: "Plan", detail: "plans" }, { name: "auto mode", label: "Auto", detail: "acts" }] }, stopKey: "esc", modelSwitch: { command: "model" }, effortSwitch: { command: "effort", levels: ["low", "medium", "high", "xhigh", "max", "auto"] } },
-  omp: { label: "OMP", interject: false, interjectVia: null, blocked: null, mode: { key: "alt-shift-p", chord: "alt+shift+KeyP", label: "⌥⇧P Mode", title: "Toggle plan mode" }, stopKey: "esc", modelSwitch: { command: "model" }, effortSwitch: { command: "effort", levels: ["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"] } },
-  hermes: { label: "Hermes", interject: true, interjectVia: "command", blocked: null, mode: { command: "yolo", chord: "shift+Tab", label: "⇧⇥ Mode", title: "Toggle YOLO mode" }, stopKey: "ctrl-c", stopGuardMs: 2000, modelSwitch: { command: "model" }, effortSwitch: { command: "reasoning", levels: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"] } },
+  omp: { label: "OMP", interject: true, interjectVia: "type", screenPanels: true, printsAnswers: true, blocked: null, mode: { key: "alt-shift-p", chord: "alt+shift+KeyP", label: "⌥⇧P Mode", title: "Toggle plan mode" }, stopKey: "esc", modelSwitch: { command: "model" }, effortSwitch: { command: "effort", levels: ["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"] } },
+  hermes: { label: "Hermes", interject: true, interjectVia: "command", screenPanels: true, printsAnswers: true, blocked: null, mode: { command: "yolo", chord: "shift+Tab", label: "⇧⇥ Mode", title: "Toggle YOLO mode" }, stopKey: "ctrl-c", stopGuardMs: 2000, modelSwitch: { command: "model" }, effortSwitch: { command: "reasoning", levels: ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"] } },
 };
 
 function sandboxFor(opts = {}) {
@@ -998,6 +1000,27 @@ test("a question with ticks, an answer of your own and several steps is answered
   assert.equal(button(h.root, "‹ Back"), undefined, "confirming ends the card");
 });
 
+test("a list without numbers keeps what was typed, and its review sends the answers", async () => {
+  const choice = (key, label, checked, more = {}) => ({ key, label, detail: "", checked, typed: false, ...more });
+  let prompt = { question: "Which fruits?", about: "Ask", choices: [choice("1", "Apple", false), choice("2", "Other", true, { typed: true, detail: "Fig" })], cursor: 0, action: "Submit", steps: true, walk: true };
+  const h = await open({ session: { status: "Prompting", agent: "omp" }, replies: { conversation_screen: () => ({ prompt, hash: prompt.about, mode: null }) } });
+  const read = async () => {
+    h.clock.now += 10000;
+    h.timers.filter((t) => !t.cleared).forEach((t) => t.fn());
+    for (let i = 0; i < 4; i++) await settle();
+  };
+  await read();
+  const typed = descendants(h.root).find((e) => String(e.className || "").includes("conv-choice typed"));
+  assert.ok(String(typed.className).includes(" on") && texts(typed).includes("✓"));
+  assert.equal(descendants(typed).find((e) => String(e.className || "").includes("conv-choice-input")).value, "Fig");
+  prompt = { question: null, about: "✓ Which fruits?", choices: [], cursor: 0, action: "Submit", steps: true, walk: true };
+  await read();
+  const seen = texts(h.root);
+  assert.ok(seen.includes("Check your answers") && seen.includes("✓ Which fruits?"));
+  await button(h.root, "Submit").onclick();
+  assert.deepEqual(plain(h.calls.filter(([c]) => c === "conversation_dialog").map(([, a]) => a.op)), [{ kind: "submit" }]);
+});
+
 test("the mode chip names the mode the screen shows, and follows a press", async () => {
   let mode = "auto mode";
   const h = await open({ session: { status: "Waiting", agent: "claude" }, replies: { conversation_screen: () => ({ prompt: null, hash: "1", mode }), conversation_key: () => ((mode = "plan mode"), null) } });
@@ -1093,7 +1116,7 @@ test("every agent's mode is switched by its own keys from the field, the way its
   assert.deepEqual([held, asked.calls.filter(([c]) => c === "conversation_key").length], [false, 0], "no mode switch while the chip is away");
 });
 
-test("Claude Code keeps every control; OMP and Hermes simply lack the ones they cannot do", async () => {
+test("every agent has the controls its terminal has", async () => {
   const claude = await open({ session: { status: "Thinking", agent: "claude" } });
   const names = (root) => texts(root);
   type(claude.ta, "x");
@@ -1108,11 +1131,14 @@ test("Claude Code keeps every control; OMP and Hermes simply lack the ones they 
     assert.ok(names(other.root).includes(agent === "omp" ? "OMP" : "Hermes"), "its own name in the strip");
     const mode = descendants(other.root).find((e) => String(e.className || "").includes("conv-mode"));
     assert.equal(mode.children[0].textContent, "Mode", "a mode chip, before the screen named one");
-    const interjects = agent === "hermes";
-    assert.equal(button(other.root, "Interject now").className.includes("hidden"), !interjects, "OMP has no interject; Hermes takes /steer");
-    assert.equal(names(other.root).some((x) => x.includes("⌥↵")), interjects);
-    if (interjects) assert.match(button(other.root, "Interject now").title, /own command/, "it says how the text goes in");
-    assert.equal(roundLabel(other.root), "Queue", "it still queues");
+    assert.ok(names(other.root).some((x) => x.includes("⌥↵")));
+    if (agent === "omp") {
+      assert.equal(roundLabel(other.root), "Send", "typed text steers the turn, as in its terminal");
+      assert.equal(button(other.root, "Queue").className.includes("hidden"), false);
+    } else {
+      assert.match(button(other.root, "Interject now").title, /own command/, "it says how the text goes in");
+      assert.equal(roundLabel(other.root), "Queue", "it still queues");
+    }
   }
 });
 
@@ -1132,8 +1158,8 @@ test("what the backend reports decides every control, and nothing shows before i
   assert.equal(round(hermes.root).disabled, true, "a second press would exit Hermes: Stop waits");
 
   const steer = await open({
-    session: { status: "Thinking", agent: "omp" },
-    caps: { ...REPORTED.omp, interject: true, interjectVia: "type" },
+    session: { status: "Thinking", agent: "hermes" },
+    caps: { ...REPORTED.hermes, interject: true, interjectVia: "type" },
   });
   type(steer.ta, "x");
   assert.equal(roundLabel(steer.root), "Send", "what it reports wins, whoever the agent is");
@@ -1643,6 +1669,7 @@ test("a built-in command's panel is read off the terminal into the thread, and s
   const usage = ["banner", "", "▔".repeat(40), "  Settings  Status   Config   Usage", "", "  Current session", "  23% used", "", "  ←/→ to switch · esc to close"];
   let shown = before;
   const h = await open({
+    caps: REPORTED.omp,
     replies: {
       conversation_commands: [{ name: "usage", description: "Plan limits", source: "builtin" }, { name: "review", description: "A skill", source: "skill" }],
       conversation_screen: () => ({ prompt: null, hash: String(shown.length), mode: null, lines: shown }),
@@ -1682,6 +1709,38 @@ test("a built-in command's panel is read off the terminal into the thread, and s
   assert.equal(panels().length, 1);
   } finally {
     // The watch ends on its own clock: no screen read outlives the test.
+    h.clock.now += 10 * 60 * 1000;
+  }
+});
+
+test("a command that opens a panel instead of printing has one card, which follows the panel", async () => {
+  const idle = ["banner", "─".repeat(40), "❯ ", "─".repeat(40)];
+  let panel = [];
+  const h = await open({
+    session: { status: "Waiting", agent: "omp" },
+    replies: {
+      conversation_commands: [{ name: "jobs", description: "Background jobs", source: "builtin" }],
+      conversation_screen: () => ({ prompt: null, hash: `h${panel.length}`, mode: null, lines: [...idle, ...panel], panel }),
+      conversation_send: () => ((panel = ["Background Jobs", " none", " ⎋ to close"]), { outcome: "sent", queued: 0 }),
+      conversation_key: () => ((panel = []), null),
+    },
+  });
+  try {
+    h.ta.value = "/jobs";
+    keydown(h.ta, "Escape");
+    emit(h.ta, "input");
+    for (let i = 0; i < 3; i++) await settle();
+    keydown(h.ta, "Enter");
+    for (let i = 0; i < 3; i++) await settle();
+    if (h.ta.value.trim()) keydown(h.ta, "Enter");
+    for (let i = 0; i < 12; i++) await settle();
+    const panels = () => descendants(h.root).filter((e) => String(e.className || "").startsWith("conv-panel") && e.tagName === "SECTION");
+    assert.equal(panels().length, 1);
+    const text = texts(panels()[0]).join("\n");
+    assert.ok(text.includes("/jobs") && text.includes("Background Jobs") && text.includes("On the terminal now"), text);
+    const read = h.calls.filter(([c]) => c === "conversation_screen").map(([, a]) => a);
+    assert.ok(read.some((a) => a.above) && read.some((a) => !a.above), "what was printed is read with the scrollback, a panel without");
+  } finally {
     h.clock.now += 10 * 60 * 1000;
   }
 });
@@ -1966,4 +2025,25 @@ test("a conversation still being read shows the loader, under the head it will k
   const shown = sb.mountConversation(stubEl(), { ...src, tools: "always" });
   assert.ok(!shown.bar.classList.contains("hidden"));
   shown.stop();
+});
+
+test("text left in the terminal's input shows over the field, and Send presses Enter there", async () => {
+  let draft = "also check the tests";
+  const h = await open({ session: { status: "Waiting", agent: "claude" }, replies: { get_session_turns: { ...TURNS, caps: { ...REPORTED.claude, screenPanels: true } }, conversation_screen: () => ({ prompt: null, hash: "1", panel: [], draft }), conversation_key: () => null } });
+  const bar = () => classed(h.root, "conv-draft")[0];
+  const read = async () => {
+    h.clock.now += 3000;
+    h.timers[0].fn();
+    await settle();
+    await settle();
+  };
+  await read();
+  await read();
+  assert.ok(!bar().classList.contains("hidden"));
+  assert.ok(texts(bar()).includes("also check the tests"));
+  draft = null;
+  await descendants(bar()).find((e) => e.textContent === "Send").onclick();
+  await settle();
+  assert.deepEqual(plain(h.calls.filter(([c]) => c === "conversation_key").pop()[1]), { sessionId: "s1", key: "enter" });
+  assert.ok(bar().classList.contains("hidden"));
 });

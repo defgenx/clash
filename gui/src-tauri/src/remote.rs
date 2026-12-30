@@ -834,7 +834,7 @@ struct Source {
     /// The models the session can be switched to (`conversation_models`).
     models: Act<(), serde_json::Value>,
     /// The question on screen (`conversation_screen`).
-    question: Act<(Option<String>, u64), serde_json::Value>,
+    question: Act<(Option<String>, u64, bool), serde_json::Value>,
     /// What waits in the session's follow-up queue, oldest first.
     queued: Act<(), Vec<String>>,
     /// Drop one queued follow-up by position (`cancel_queued_prompt`).
@@ -1082,11 +1082,12 @@ fn gui_source(app: AppHandle) -> Source {
                 serde_json::to_value(list).map_err(|e| e.to_string())
             })
         }),
-        question: std::sync::Arc::new(move |id, (after, wait)| {
+        question: std::sync::Arc::new(move |id, (after, wait, above)| {
             let app = for_question.clone();
             Box::pin(async move {
                 let screen =
-                    crate::conversation::screen(&app.state::<GuiState>(), id, after, wait).await?;
+                    crate::conversation::screen(&app.state::<GuiState>(), id, after, wait, above)
+                        .await?;
                 serde_json::to_value(screen).map_err(|e| e.to_string())
             })
         }),
@@ -3034,12 +3035,14 @@ async fn api_question(
     if let Some(r) = refuse(&src, &headers, Target::Session(&id)) {
         return r;
     }
-    let (after, wait) = core::watch_query(query.as_deref().unwrap_or(""));
+    let query = query.as_deref().unwrap_or("");
+    let (after, wait) = core::watch_query(query);
     let _slot = match watch_slot(wait) {
         Ok(slot) => slot,
         Err(r) => return *r,
     };
-    conversation_answer((src.question)(id, (after, wait)).await)
+    let above = core::above_query(query);
+    conversation_answer((src.question)(id, (after, wait, above)).await)
 }
 
 /// The follow-ups waiting for this session, oldest first, and no other
