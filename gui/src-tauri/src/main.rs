@@ -4134,11 +4134,17 @@ fn open_external(url: String) -> Result<(), String> {
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return Err("only http(s) urls".to_string());
     }
+    system_open(&url)
+}
+
+/// Open a URL or a file with what the system opens it with. The caller has
+/// checked `what`: an executable file would run.
+fn system_open(what: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     let cmd = "open";
     #[cfg(not(target_os = "macos"))]
     let cmd = "xdg-open";
-    spawn_reaped(std::process::Command::new(cmd).arg(&url))
+    spawn_reaped(std::process::Command::new(cmd).arg(what))
         .map(|_| ())
         .map_err(|e| e.to_string())
 }
@@ -4179,6 +4185,16 @@ async fn save_dropped_file(name: String, data: String) -> Result<String, String>
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Open a conversation's picture (base64 `data`) in the system's image app.
+/// The page names only a picture type, never a path or a file name.
+#[tauri::command]
+async fn open_picture(mime: String, data: String) -> Result<(), String> {
+    let ext = clash::infrastructure::drops::picture_extension(&mime)
+        .ok_or_else(|| format!("not a picture that can be opened: {mime}"))?;
+    let path = save_dropped_file(format!("picture.{ext}"), data).await?;
+    system_open(&path)
 }
 
 /// (Re)connect the control client if the connection was lost.
@@ -4650,6 +4666,7 @@ fn main() {
             clipboard_read_text,
             pasteboard::clipboard_files,
             save_dropped_file,
+            open_picture,
             save_gui_state,
             load_gui_state,
             keepers::list_keepers,

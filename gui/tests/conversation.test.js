@@ -255,3 +255,15 @@ test("a turn carries its pictures: the prompt's on the turn, a tool's on its gro
   assert.equal(C.turnView({ ...run, prompt: "[Image #1] like this" }, 1).pictureOnly, false);
   assert.deepEqual(C.turnView(RUN, 1).images, [], "a turn with none");
 });
+
+test("the plan folds its done tasks once it is long, and goes when nothing is left", () => {
+  const task = (state, i) => ({ text: `t${i}`, state });
+  const short = ["done", "in-progress"].map(task);
+  assert.deepEqual(C.planView(short), { count: "1 of 2 done", folds: false, open: false, rows: short });
+  const long = [..."ddddddd"].map(() => "done").concat("in-progress", "pending").map(task);
+  assert.deepEqual(C.planView(long).rows.map((t) => t.text), ["t7", "t8"]);
+  assert.equal(C.planView(long, true).rows.length, 9);
+  assert.equal(C.planView(long).count, "7 of 9 done");
+  assert.equal(C.planView([task("done", 0)]), null);
+  assert.equal(C.planView(undefined), null);
+});

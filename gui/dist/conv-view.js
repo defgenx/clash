@@ -14,16 +14,19 @@
   ///   flashToast, uiAlert, dlog   say something, refuse something, log
   ///   dragHasFiles, droppedPaths  a file drag, and the paths it carries
   ///   imageUrl(path)           an image file's picture as a URL ("" when not)
+  ///   showPictures(list, at)   the picture viewer on `list` ([{ alt, load }])
+  ///   pictureMenu(ev, pic)     a picture's right-click: `pic` is { load, view,
+  ///                            enlarge, large }
   ///   refreshQueuedPrompts, refreshSessions
   ///                            read the follow-up queue / the sessions again
   ///   tabOpen(key), tabActive(key)  is the view's tab still open / in front
   ///   queuedFor(sid)           the follow-ups waiting for a session
   ///   memory()                 a Map kept for the page's life: drafts, history
-  const HOST = ["invoke", "keeperEl", "svgIcon", "renderMarkdown", "busyButton", "flashToast", "uiAlert", "dlog", "dragHasFiles", "droppedPaths", "imageUrl", "refreshQueuedPrompts", "refreshSessions", "tabOpen", "tabActive", "queuedFor", "memory"];
+  const HOST = ["invoke", "keeperEl", "svgIcon", "renderMarkdown", "busyButton", "flashToast", "uiAlert", "dlog", "dragHasFiles", "droppedPaths", "imageUrl", "showPictures", "pictureMenu", "refreshQueuedPrompts", "refreshSessions", "tabOpen", "tabActive", "queuedFor", "memory"];
 
   function create(host) {
     for (const k of HOST) if (typeof host[k] !== "function") throw new Error(`ConvView host: ${k} is missing`);
-    const { invoke, keeperEl, svgIcon, renderMarkdown, busyButton, flashToast, uiAlert, dlog, dragHasFiles, droppedPaths, imageUrl, refreshQueuedPrompts, refreshSessions, tabOpen, tabActive, queuedFor, memory } = host;
+    const { invoke, keeperEl, svgIcon, renderMarkdown, busyButton, flashToast, uiAlert, dlog, dragHasFiles, droppedPaths, imageUrl, showPictures, pictureMenu, refreshQueuedPrompts, refreshSessions, tabOpen, tabActive, queuedFor, memory } = host;
     /// Older turns are read once the reader is this close to the first one shown.
     const EARLIER_NEAR_PX = 600;
     /// Past this many turns the rail's segments touch, so they all fit its height.
@@ -157,7 +160,8 @@
       ctl.tailPending = keeperEl("div", "conv-tail-group");
       ctl.liveEl = keeperEl("div", "conv-live-line hidden");
       ctl.tailQueued = keeperEl("div", "conv-tail-group");
-      ctl.tail.append(ctl.tailPending, ctl.liveEl, ctl.tailQueued);
+      ctl.planEl = keeperEl("div", "conv-plan hidden");
+      ctl.tail.append(ctl.tailPending, ctl.liveEl, ctl.planEl, ctl.tailQueued);
       ctl.main.append(ctl.earlier, ctl.turns, ctl.tail);
       ctl.col.appendChild(ctl.main);
       body.append(ctl.col, ctl.outline);
@@ -187,11 +191,7 @@
           const back = ctl.away;
           ctl.away = false;
           if (!ctl.follow && !back) return;
-          ctl.programmatic = true;
-          ctl.main.scrollTop = ctl.follow ? ctl.main.scrollHeight : ctl.top || 0;
-          requestAnimationFrame(() => {
-            ctl.programmatic = false;
-          });
+          convKeepPlace(ctl);
         });
         ctl.sizes.observe(ctl.main);
       }
@@ -555,6 +555,8 @@
         v.run = run;
         return v;
       });
+      // The plan shows at the thread's end: not again under the last turn.
+      if (convPlanPaint(ctl) && views.length) views[views.length - 1].todos = [];
 
       // Older turns go in above the reader: the turn they read keeps its place.
       const held = ctl.widening ? convReading(ctl) : null;
@@ -705,9 +707,7 @@
         if (v.todos.length) {
           const plan = keeperEl("div", "conv-fact");
           plan.appendChild(keeperEl("span", "conv-fact-k", "Plan"));
-          const ul = keeperEl("ul", "keeper-plan");
-          for (const t of v.todos) ul.appendChild(keeperEl("li", `keeper-todo ${t.state}`, t.text));
-          plan.appendChild(ul);
+          plan.appendChild(convTasksEl(v.todos));
           foot.appendChild(plan);
         }
         if (v.files.length) {
@@ -733,6 +733,21 @@
       return card;
     }
 
+    /// Back to the end when following, else to where the reader was.
+    function convKeepPlace(ctl) {
+      ctl.programmatic = true;
+      ctl.main.scrollTop = ctl.follow ? ctl.main.scrollHeight : ctl.top || 0;
+      requestAnimationFrame(() => {
+        ctl.programmatic = false;
+      });
+    }
+
+    function convTasksEl(todos) {
+      const ul = keeperEl("ul", "keeper-plan");
+      for (const t of todos) ul.appendChild(keeperEl("li", `keeper-todo ${t.state}`, t.text));
+      return ul;
+    }
+
     // Pictures read once per page and kept, the newest PICTURES_KEPT of them.
     const pictures = new Map();
     const PICTURES_KEPT = 60;
@@ -750,26 +765,46 @@
     }
 
     /// A turn's pictures as thumbnails, each read once it scrolls into view;
-    /// a click shows it at full width, another puts it back.
+    /// a click shows it at full width, another puts it back, and its corner
+    /// button or a right-click opens the viewer on the row.
     function convPicturesEl(ctl, list, alt) {
       const row = keeperEl("div", "conv-pictures");
-      for (const pic of list) {
+      const shown = list.map((pic) => ({ alt, load: () => convPicture(ctl, pic.id) }));
+      list.forEach((pic, at) => {
+        const box = keeperEl("div", "conv-picture-box");
         const b = keeperEl("button", "conv-picture");
         b.type = "button";
         b.title = "Show larger";
         const img = document.createElement("img");
         img.alt = alt;
+        // Loaded after the paint, it pushes the thread's end down.
+        img.onload = () => ctl.follow && convKeepPlace(ctl);
         b.appendChild(img);
-        b.onclick = () => {
+        const enlarge = () => {
           const big = b.classList.toggle("zoomed");
+          box.classList.toggle("large", big);
           b.title = big ? "Show smaller" : "Show larger";
         };
+        b.onclick = enlarge;
+        const view = () => showPictures(shown, at);
+        const open = keeperEl("button", "conv-pic-open");
+        open.type = "button";
+        open.title = "Open in viewer";
+        open.setAttribute("aria-label", "Open in viewer");
+        open.innerHTML = svgIcon("expand", 14);
+        open.onclick = view;
+        box.oncontextmenu = (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (!b.disabled) pictureMenu(ev, { load: shown[at].load, view, enlarge, large: b.classList.contains("zoomed") });
+        };
         const load = () =>
-          convPicture(ctl, pic.id).then(
+          shown[at].load().then(
             (url) => (img.src = url),
             () => {
               b.classList.add("gone");
               b.disabled = true;
+              open.remove();
               b.title = "This picture is no longer in the transcript";
             },
           );
@@ -781,8 +816,9 @@
           });
           seen.observe(b);
         } else load();
-        row.appendChild(b);
-      }
+        box.append(b, open);
+        row.appendChild(box);
+      });
       return row;
     }
 
@@ -2284,7 +2320,20 @@
             const img = document.createElement("img");
             img.src = a.thumb;
             img.alt = "";
-            chip.appendChild(img);
+            const pictures = list.filter((x) => x.thumb);
+            const view = () => showPictures(pictures.map((x) => ({ alt: x.name, load: async () => x.thumb })), pictures.indexOf(a));
+            const open = keeperEl("button", "conv-att-open");
+            open.type = "button";
+            open.title = `${a.path}\nClick to open in the viewer`;
+            open.setAttribute("aria-label", `Open ${a.name} in the viewer`);
+            open.onclick = view;
+            open.oncontextmenu = (ev) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              pictureMenu(ev, { load: async () => a.thumb, view });
+            };
+            open.appendChild(img);
+            chip.appendChild(open);
           } else {
             const icon = keeperEl("span", "conv-att-icon");
             icon.innerHTML = svgIcon(a.image ? "file-image" : "file", 16);
@@ -2645,6 +2694,33 @@
         });
       el.append(icon, words, go);
       return el;
+    }
+
+    /// The session's plan under the live line, while a task is left; whether
+    /// it shows.
+    function convPlanPaint(ctl) {
+      const view = ctl.mem ? planView(ctl.data && ctl.data.plan, ctl.planOpen) : null;
+      const sig = JSON.stringify(view);
+      if (sig === ctl.planSig) return !!view;
+      ctl.planSig = sig;
+      ctl.planEl.classList.toggle("hidden", !view);
+      if (!view) {
+        ctl.planEl.replaceChildren();
+        return false;
+      }
+      const head = keeperEl("div", "conv-plan-head");
+      head.append(keeperEl("span", "conv-fact-k", "Tasks"), keeperEl("span", "conv-plan-count", view.count));
+      if (view.folds) {
+        const all = keeperEl("button", "act-btn small", view.open ? "Hide done" : "Show done");
+        all.type = "button";
+        all.onclick = () => {
+          ctl.planOpen = !ctl.planOpen;
+          convPlanPaint(ctl);
+        };
+        head.appendChild(all);
+      }
+      ctl.planEl.replaceChildren(head, convTasksEl(view.rows));
+      return true;
     }
 
     /// The strip and the live line, once a second: nodes updated in place.

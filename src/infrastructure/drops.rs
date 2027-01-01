@@ -52,6 +52,19 @@ pub fn dropped_file_name(original: &str, stamp: u128) -> String {
     format!("{stamp}-{clean}")
 }
 
+/// The extension a picture of type `mime` is stored under to be opened with
+/// the system's image app; `None` for anything that is not a plain picture.
+pub fn picture_extension(mime: &str) -> Option<&'static str> {
+    match mime {
+        "image/png" => Some("png"),
+        "image/jpeg" => Some("jpg"),
+        "image/gif" => Some("gif"),
+        "image/webp" => Some("webp"),
+        "image/bmp" => Some("bmp"),
+        _ => None,
+    }
+}
+
 /// Store `bytes` under `dir` and return the absolute path. Drops older than
 /// [`KEEP_FOR`] are removed on the way (best-effort).
 pub fn save_dropped_file(dir: &Path, original: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
@@ -96,6 +109,16 @@ mod tests {
     #[test]
     fn keeps_a_plain_name_and_its_extension() {
         assert_eq!(dropped_file_name("shot.png", 7), "7-shot.png");
+    }
+
+    #[test]
+    fn only_plain_pictures_have_an_extension_to_open() {
+        assert_eq!(picture_extension("image/png"), Some("png"));
+        assert_eq!(picture_extension("image/jpeg"), Some("jpg"));
+        // SVG runs scripts in a browser, and the rest are not pictures.
+        for mime in ["image/svg+xml", "text/html", "application/x-sh", ""] {
+            assert_eq!(picture_extension(mime), None, "{mime}");
+        }
     }
 
     #[test]

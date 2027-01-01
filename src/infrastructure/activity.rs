@@ -281,6 +281,7 @@ fn shown(conversation: &rules::Conversation, count: usize, stamp: String) -> Tra
         turns: conversation.newest(count),
         total: conversation.total(),
         waiting: conversation.waiting().to_vec(),
+        plan: conversation.plan(),
         stamp,
         model,
         model_name,

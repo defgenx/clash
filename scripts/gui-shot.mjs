@@ -4,7 +4,7 @@
 // every scene. docs/gui-harness.md.
 //
 //   node scripts/gui-shot.mjs shot [--theme <id>|all] [--layout <id>|all] [--scene <name>|all] [--out <dir>]
-//   node scripts/gui-shot.mjs check [--layout <id>|all]
+//   node scripts/gui-shot.mjs check [--theme <id>|all] [--layout <id>|all]
 //   node scripts/gui-shot.mjs serve        # the harness on a local URL, for any browser
 import http from "node:http";
 import fs from "node:fs";
@@ -108,6 +108,25 @@ const SCENES = {
   terminal: () => openSession(state.sessions.find((s) => s.is_running && s.source !== "Wild").id),
   // A session read as its conversation, with a picture in a prompt and one a tool read.
   conversation: () => setSessionFace(state.sessions.find((s) => s.is_running && s.source !== "Wild").id, "conv"),
+  // A conversation's picture in the viewer, zoomed in, and its right-click menu.
+  "picture-viewer": async () => {
+    setSessionFace(state.sessions.find((s) => s.is_running && s.source !== "Wild").id, "conv");
+    await new Promise((r) => setTimeout(r, 900));
+    document.querySelector(".conv-pic-open").click();
+    await new Promise((r) => setTimeout(r, 300));
+    const img = document.querySelector(".img-viewer-img");
+    const fitted = img.clientWidth;
+    document.querySelector('.img-viewer [aria-label^="Zoom in"]').click();
+    if (!(img.clientWidth > fitted)) throw new Error("the viewer did not zoom in");
+  },
+  "picture-menu": async () => {
+    setSessionFace(state.sessions.find((s) => s.is_running && s.source !== "Wild").id, "conv");
+    await new Promise((r) => setTimeout(r, 900));
+    const pic = document.querySelector(".conv-picture-box");
+    const r = pic.getBoundingClientRect();
+    pic.dispatchEvent(new MouseEvent("contextmenu", { clientX: r.left + 60, clientY: r.top + 40, bubbles: true, cancelable: true }));
+    if (!document.querySelector("#context-menu .ctx-item")) throw new Error("no menu on the picture");
+  },
   // The conversation while the terminal holds a panel (`/usage`): the bar that leaves it.
   "conversation-panel": async () => {
     const id = state.sessions.find((s) => s.is_running && s.source !== "Wild").id;
@@ -387,6 +406,8 @@ async function spills(page) {
 /// (the hover is what shows an inactive tab's ⋯).
 async function tabClashes(page) {
   const out = [];
+  // Under a dialog no tab can be hovered; the scene without it checks them.
+  if (await page.locator(".dialog-backdrop").count()) return out;
   const tabs = page.locator("#tabs .tab:not(.new-tab)");
   const count = await tabs.count();
   for (let i = 0; i < count; i++) {
@@ -465,10 +486,11 @@ async function shot(browser, base, opts, catalogue) {
 async function check(browser, base, opts, catalogue) {
   const dark = catalogue.themes.find((t) => t.dark).id;
   const light = catalogue.themes.find((t) => !t.dark).id;
+  const themes = pick(opts.theme, catalogue.themes.map((t) => t.id), "theme") || [dark, light];
   const layouts = pick(opts.layout, catalogue.layouts, "layout") || ["classic"];
   const problems = [];
   const unknown = new Set();
-  for (const theme of [dark, light])
+  for (const theme of themes)
     for (const layout of layouts)
       for (const scene of Object.keys(SCENES)) {
         const where = `${theme} / ${layout} / ${scene}`;

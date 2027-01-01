@@ -13,7 +13,7 @@ const APP = require("./app-src").appSource();
 const dist = (f) => fs.readFileSync(path.join(__dirname, "..", "dist", f), "utf8");
 
 /// The desktop's wiring of the view: every function of app.js's section.
-const WIRING = ["sessionConversation", "openSubagentsTab", "conversationView", "mountConversation", "buildSubagentsView", "questionCardFor", "pruneQuestionCards"];
+const WIRING = ["sessionConversation", "openSubagentsTab", "conversationView", "showPictures", "openPictureInApp", "pictureMenu", "mountConversation", "buildSubagentsView", "questionCardFor", "pruneQuestionCards"];
 /// Every function of the shared view, gui/dist/conv-view.js.
 const FUNCTIONS = [
   "mountConversation",
@@ -38,6 +38,9 @@ const FUNCTIONS = [
   "convPaintStats",
   "convPaint",
   "convTurnEl",
+  "convTasksEl",
+  "convKeepPlace",
+  "convPlanPaint",
   "convToolsEl",
   "convPaintOutline",
   "convJump",
@@ -218,7 +221,7 @@ function sandboxFor(opts = {}) {
   };
   vm.createContext(sandbox);
   vm.runInContext(dist("conv-view.js"), sandbox);
-  vm.runInContext("let convView = null; const questionCards = new Map();", sandbox);
+  vm.runInContext("let convView = null; let pictureViewer = null; const questionCards = new Map();", sandbox);
   for (const fn of [...WIRING, ...HELPERS]) vm.runInContext(extractFunction(APP, fn), sandbox);
   // A drop's paths, as the desktop's `droppedPaths` would answer them.
   if (opts.dropped) sandbox.droppedPaths = async () => opts.dropped;
@@ -264,7 +267,7 @@ test("the shared view reaches its frontend only through the host", () => {
   }
   const { sb } = sandboxFor();
   assert.throws(() => sb.ConvView.create({}), /host: invoke is missing/);
-  assert.equal(sb.ConvView.HOST.length, 17);
+  assert.equal(sb.ConvView.HOST.length, 19);
 });
 
 test("the conversation lists its turns, figures, outline and subagent links", async () => {
@@ -358,6 +361,43 @@ test("a turn's pictures show by reference, read once each, and zoom on a click",
   assert.ok(pics[0].className.includes("zoomed"));
   pics[0].onclick();
   assert.ok(!pics[0].className.includes("zoomed"));
+});
+
+test("a picture opens in the viewer from its corner or its right-click, and in the default app", async () => {
+  const step2 = step({ doing: "Reading", done: "Read", what: "shot.png", images: [{ id: "u-2:0", mime: "image/png" }, { id: "u-2:1", mime: "image/png" }] });
+  const { sb, calls, session } = sandboxFor({
+    replies: { get_session_turns: { ...TURNS, turns: [{ ...TURNS.turns[0], steps: [step2] }] }, get_session_image: (a) => ({ mime: "image/png", data: a.image }) },
+  });
+  const viewed = [];
+  let host = null;
+  let menu = null;
+  Object.assign(sb, {
+    ImageViewer: { create: (h) => ((host = h), { show: (list, at) => viewed.push([list, at]) }) },
+    hideBrowserWebviews: () => {},
+    fitAll: () => {},
+    showContextMenu: (_x, _y, items) => (menu = items.filter(Boolean)),
+    fetch: async (url) => ({ blob: async () => ({ type: "image/png", url }) }),
+    fileToBase64: async (blob) => blob.url.split(",")[1],
+  });
+  sb.openConversationTab(session);
+  for (let i = 0; i < 4; i++) await settle();
+  const boxes = descendants(sb.state.open.get("s1").el).filter((e) => String(e.className || "") === "conv-picture-box");
+  assert.equal(boxes.length, 2);
+  button(boxes[1], "Open in viewer").onclick();
+  assert.equal(viewed[0][1], 1, "on the picture asked for");
+  assert.equal(await viewed[0][0][0].load(), "data:image/png;base64,u-2:0", "with its row's others beside it");
+
+  let kept = 0;
+  boxes[0].oncontextmenu({ clientX: 1, clientY: 2, preventDefault: () => kept++, stopPropagation: () => kept++ });
+  assert.equal(kept, 2);
+  assert.deepEqual([...menu].map((i) => i.label), ["Open in viewer", "Open in the default app", "Show larger"]);
+  menu[0].action();
+  assert.equal(viewed[1][1], 0);
+  await menu[1].action();
+  assert.deepEqual({ ...calls.find(([c]) => c === "open_picture")[1] }, { mime: "image/png", data: "u-2:0" });
+  menu[2].action();
+  assert.ok(boxes[0].className.includes("large"));
+  assert.equal(typeof host.openApp, "function");
 });
 
 test("a subagent at work shows in the thread after its turn ended, and its card is read again", async () => {
@@ -920,6 +960,22 @@ test("a prompt waits as a bubble until the transcript holds it", async () => {
   await settle();
   await settle();
   assert.equal(pending(), 0, "settled by the turn");
+});
+
+test("the session's tasks show at the thread's end while one is left, whichever turn wrote them", async () => {
+  const plan = [{ text: "Living place", state: "in-progress" }, { text: "Hidden room", state: "pending" }];
+  const shown = async (over) => {
+    const { root } = await open({ replies: { get_session_turns: { ...TURNS, ...over } } });
+    const rows = descendants(root).filter((e) => String(e.className || "").startsWith("keeper-todo"));
+    return { root, rows: rows.map((e) => `${e.className} ${e.textContent}`) };
+  };
+  // The last turn wrote the same plan: it is not said twice.
+  const turns = TURNS.turns.map((t, i) => (i === TURNS.turns.length - 1 ? { ...t, todos: plan } : t));
+  const going = await shown({ plan, turns });
+  assert.deepEqual(going.rows, ["keeper-todo in-progress Living place", "keeper-todo pending Hidden room"]);
+  assert.ok(texts(going.root).includes("0 of 2 done"));
+  const over = await shown({ plan: plan.map((t) => ({ ...t, state: "done" })) });
+  assert.deepEqual(over.rows, [], "nothing left to do");
 });
 
 test("the live line counts the seconds while the agent works, and the strip says nothing", async () => {

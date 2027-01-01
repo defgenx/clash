@@ -200,6 +200,18 @@
     };
   }
 
+  /// Tasks past which the done ones fold into the header's count.
+  const PLAN_LONG = 8;
+
+  /// The session's plan for the thread's end, while something is left to do.
+  function planView(plan, open) {
+    const tasks = plan || [];
+    const left = tasks.filter((t) => t.state !== "done");
+    if (!left.length) return null;
+    const folds = tasks.length > PLAN_LONG && left.length < tasks.length;
+    return { count: `${tasks.length - left.length} of ${tasks.length} done`, folds, open: !!open, rows: folds && !open ? left : tasks };
+  }
+
   /// The header's figures over the turns read.
   function convStats(transcript, live) {
     const turns = (transcript && transcript.turns) || [];
@@ -411,6 +423,7 @@
     toolSummary,
     turnBlocks,
     turnView,
+    planView,
     convStats,
     convOutline,
     turnMatches,

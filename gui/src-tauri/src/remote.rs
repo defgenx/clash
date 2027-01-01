@@ -669,6 +669,7 @@ const KEEPERS_JS: &str = include_str!("../../dist/keepers.js");
 const ICONS_JS: &str = include_str!("../../dist/icons.js");
 const CONVERSATION_JS: &str = include_str!("../../dist/conversation.js");
 const COMPOSER_JS: &str = include_str!("../../dist/composer.js");
+const IMAGE_VIEWER_JS: &str = include_str!("../../dist/image-viewer.js");
 const CONV_VIEW_JS: &str = include_str!("../../dist/conv-view.js");
 const INSIGHT_CARD_JS: &str = include_str!("../../dist/insight-card.js");
 const USAGE_JS: &str = include_str!("../../dist/insights-usage.js");
@@ -1670,6 +1671,10 @@ pub(crate) fn pages<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route(
             "/remote/composer.js",
             get(|| async { page(COMPOSER_JS, JS) }),
+        )
+        .route(
+            "/remote/image-viewer.js",
+            get(|| async { page(IMAGE_VIEWER_JS, JS) }),
         )
         .route(
             "/remote/conv-view.js",
@@ -5011,7 +5016,13 @@ pub(crate) mod tests {
             ("POST", "/api/sessions/s1/resume-later", "{}"),
         ];
         // The scripts the phone's Conversation view shares with the desktop.
-        for script in ["icons.js", "conversation.js", "composer.js", "conv-view.js"] {
+        for script in [
+            "icons.js",
+            "conversation.js",
+            "composer.js",
+            "image-viewer.js",
+            "conv-view.js",
+        ] {
             let (code, _) = http_get(&on, &format!("/remote/{script}"), "")
                 .await
                 .unwrap();

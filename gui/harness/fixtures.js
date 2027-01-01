@@ -322,6 +322,15 @@
     ],
   };
 
+  // The plan a session keeps (`Transcript.plan`).
+  const plans = {
+    "11111111-aaaa-4000-8000-000000000001": [
+      { text: "Move the resizer beside the terminal", state: "done" },
+      { text: "Check the light theme", state: "in-progress" },
+      { text: "Check the phone page at 320px", state: "pending" },
+    ],
+  };
+
   // The agent CLIs as `get_agent_settings` lists them (`AgentInfo`); the
   // descriptor half is pinned to gui/tests/fixtures/agents.json by a test.
   const agents = [
@@ -670,5 +679,5 @@
     { id: "gone-1", agent: "claude", project: "-Users-dev-notes", cwd: "/Users/dev/notes", title: "Compare tunnel providers", at: NOW - 40 * 24 * 60 * MIN, you: false, snippet: "Cloudflare reconnects by itself; with the others you retry the tunnel from the outside.", hits: 1 },
   ];
 
-  root.HarnessFixtures = { savedPrompts, found, caps, NOW, sessions, workflows, keepers, docs, harness, screens, answers, conversations, subagentCards, agents, usage, usageLive, files, skills, skillText };
+  root.HarnessFixtures = { savedPrompts, found, caps, NOW, sessions, workflows, keepers, docs, harness, screens, answers, conversations, plans, subagentCards, agents, usage, usageLive, files, skills, skillText };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -169,6 +169,39 @@ function openSubagentsTab(s, pick = null) {
   openViewTab(key, `⛭ ${displayName(s)}`, (el) => buildSubagentsView(el, s, key, pick));
 }
 
+/// The picture viewer (gui/dist/image-viewer.js), made on its first opening.
+let pictureViewer = null;
+function showPictures(pictures, at) {
+  if (!pictureViewer) {
+    pictureViewer = ImageViewer.create({
+      svgIcon,
+      // Native browser webviews paint over the DOM; fitAll() brings them back.
+      overlay: (open) => (open ? hideBrowserWebviews() : fitAll()),
+      openApp: openPictureInApp,
+    });
+  }
+  pictureViewer.show(pictures, at);
+}
+
+/// Hand a picture (a data or blob URL) to the system's own image app.
+async function openPictureInApp(url) {
+  try {
+    const blob = await (await fetch(url)).blob();
+    await invoke("open_picture", { mime: blob.type, data: await fileToBase64(blob) });
+  } catch (e) {
+    uiAlert(`Could not open the picture: ${e}`);
+  }
+}
+
+/// A conversation picture's right-click menu (`pictureMenu` of the view's host).
+function pictureMenu(ev, pic) {
+  showContextMenu(ev.clientX, ev.clientY, [
+    { label: "Open in viewer", icon: "eye", action: pic.view },
+    { label: "Open in the default app", icon: "external-link", action: async () => openPictureInApp(await pic.load()) },
+    ...(pic.enlarge ? [null, { label: pic.large ? "Show smaller" : "Show larger", icon: pic.large ? "collapse" : "expand", action: pic.enlarge }] : []),
+  ]);
+}
+
 /// The shared view (gui/dist/conv-view.js), given this app as its host.
 let convView = null;
 function conversationView() {
@@ -185,6 +218,8 @@ function conversationView() {
       dragHasFiles,
       droppedPaths,
       imageUrl: fileImageUrl,
+      showPictures,
+      pictureMenu,
       refreshQueuedPrompts,
       refreshSessions,
       tabOpen: (key) => state.open.has(key),

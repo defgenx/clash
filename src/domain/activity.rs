@@ -180,6 +180,8 @@ pub struct Transcript {
     pub total: usize,
     /// What you sent that waits in the agent's own queue, oldest first.
     pub waiting: Vec<Waiting>,
+    /// Its plan as it stands, whichever turn wrote it.
+    pub plan: Vec<Todo>,
     /// Changes whenever the transcript does.
     pub stamp: String,
     /// The model the session is on, when known

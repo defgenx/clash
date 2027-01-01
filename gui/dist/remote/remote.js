@@ -2396,6 +2396,8 @@
     return paths;
   }
 
+  const pictureViewer = ImageViewer.create({ svgIcon, overlay: () => {} });
+
   const convView = ConvView.create({
     invoke: convInvoke,
     keeperEl: el,
@@ -2412,6 +2414,9 @@
     dragHasFiles: () => false,
     droppedPaths: (dt) => uploadFiles([...((dt && dt.files) || [])]),
     imageUrl: async () => "",
+    showPictures: pictureViewer.show,
+    // A long press, where the browser reports one, opens the viewer itself.
+    pictureMenu: (_ev, pic) => pic.view(),
     refreshQueuedPrompts: convRefreshQueued,
     refreshSessions: () => void tick(),
     tabOpen: (key) => !!convOpen && convOpen.id === key && view.kind === "session" && view.id === key,

@@ -4,6 +4,7 @@
 //! keeper*.
 
 use crate::application::keeper_report::{self, Seen, MAX_OUTPUT};
+use crate::application::task_list::{is_plan_tool, TaskList};
 use crate::application::time_words::epoch_ms;
 use crate::domain::activity::{AgentSummary, Picture, Run, RunEnd, Step, Todo, Waiting};
 use crate::domain::keeper::{Call, CallState};
@@ -177,6 +178,8 @@ struct Parser {
     command: Option<(String, i64)>,
     /// What you typed that sits in the agent's own queue.
     waiting: Vec<Waiting>,
+    /// The session's plan; each turn that changed it keeps it as it left it.
+    plan: TaskList,
 }
 
 impl Parser {
@@ -189,6 +192,7 @@ impl Parser {
             seen: Vec::new(),
             command: None,
             waiting: Vec::new(),
+            plan: TaskList::default(),
         }
     }
 
@@ -284,6 +288,7 @@ impl Parser {
             if let Some((text, content)) = typed_mid_turn(v) {
                 self.you_said(v, &text, content);
             }
+            self.plan.reminded(v);
             return;
         }
         if kind == "custom_message" {
@@ -324,6 +329,7 @@ impl Parser {
             seen,
             command,
             waiting,
+            plan,
             ..
         } = self;
         match role {
@@ -347,7 +353,11 @@ impl Parser {
                                 let failed =
                                     it.get("is_error").and_then(Value::as_bool) == Some(true);
                                 let inner = it.get("content").unwrap_or(&Value::Null);
-                                settle(runs, seen, calls, id, failed, &text_of(inner));
+                                let text = text_of(inner);
+                                settle(runs, seen, calls, id, failed, &text);
+                                if plan.answered(id, failed, &text, msg) {
+                                    keep_plan(runs, plan);
+                                }
                                 let found = pictures_of(inner);
                                 if caps.pictures {
                                     let pics = refs(v, &found, shown);
@@ -430,13 +440,14 @@ impl Parser {
             "toolResult" => {
                 let id = msg.get("toolCallId").and_then(Value::as_str).unwrap_or("");
                 let failed = msg.get("isError").and_then(Value::as_bool) == Some(true);
-                settle(runs, seen, calls, id, failed, &text_of(content));
+                let text = text_of(content);
+                settle(runs, seen, calls, id, failed, &text);
+                if plan.answered(id, failed, &text, msg) {
+                    keep_plan(runs, plan);
+                }
                 if caps.pictures {
                     let pics = refs(v, &pictures_of(content), 0);
                     show_pictures(runs, calls, id, pics);
-                }
-                if let (Some(plan), Some(run)) = (plan_in(msg), runs.last_mut()) {
-                    run.todos = plan;
                 }
                 touch(runs, at);
             }
@@ -512,6 +523,9 @@ impl Parser {
                                 .to_string();
                             run.tools += 1;
                             track(run, name, input, roots);
+                            if plan.called(name, input, &id) {
+                                run.todos = plan.todos();
+                            }
                             let shown = shows(name, input, roots);
                             let at_seen = shown.filter(|_| seen[ri].len() < MAX_SEEN).map(|s| {
                                 seen[ri].push(s);
@@ -641,6 +655,11 @@ impl Conversation {
     /// What you sent that the agent has not read yet, oldest first.
     pub fn waiting(&self) -> &[Waiting] {
         &self.parser.waiting
+    }
+
+    /// The session's plan as it stands.
+    pub fn plan(&self) -> Vec<Todo> {
+        self.parser.plan.todos()
     }
 
     /// The newest `count` turns, oldest first.
@@ -1365,7 +1384,7 @@ fn describe(name: &str, input: &Value, roots: &Roots, at: i64) -> Step {
             format!("\"{}\"", s("query")),
             String::new(),
         ),
-        "todowrite" | "todo" | "taskcreate" | "taskupdate" => step(
+        tool if is_plan_tool(tool) => step(
             "tool",
             "Updating",
             "Updated",
@@ -1482,8 +1501,7 @@ fn write_step(path: &str, input: &Value, roots: &Roots, at: i64) -> Step {
     }
 }
 
-/// Files written, sessions asked for, and the plan, as a tool call changes
-/// them.
+/// Files written and sessions asked for, as a tool call changes them.
 fn track(run: &mut Run, name: &str, input: &Value, roots: &Roots) {
     let s = |k: &str| {
         input
@@ -1507,54 +1525,15 @@ fn track(run: &mut Run, name: &str, input: &Value, roots: &Roots) {
                 run.files.push(rel);
             }
         }
-        // Hermes's `todo` takes the list the same way; OMP's says its plan in
-        // the result (`plan_in`).
-        "todowrite" | "todo" => {
-            if let Some(todos) = input.get("todos").and_then(Value::as_array) {
-                run.todos = todos.iter().map(todo).collect();
-            }
-        }
-        "taskcreate" => run.todos.push(Todo {
-            text: s("subject"),
-            state: "pending".into(),
-        }),
-        "taskupdate" => {
-            let idx = s("taskId")
-                .parse::<usize>()
-                .ok()
-                .and_then(|n| n.checked_sub(1));
-            if let Some(t) = idx.and_then(|i| run.todos.get_mut(i)) {
-                let st = s("status");
-                if !st.is_empty() {
-                    t.state = todo_state(&st);
-                }
-            }
-        }
         _ => {}
     }
 }
 
-fn todo(t: &Value) -> Todo {
-    Todo {
-        text: named(t, &["content", "text"]),
-        state: todo_state(&named(t, &["status"])),
+/// The run under way keeps the plan as it now stands.
+fn keep_plan(runs: &mut [Run], plan: &TaskList) {
+    if let Some(run) = runs.last_mut() {
+        run.todos = plan.todos();
     }
-}
-
-/// The plan an OMP `todo` call answers with: every phase's tasks, in order.
-fn plan_in(msg: &Value) -> Option<Vec<Todo>> {
-    let phases = msg.pointer("/details/phases")?.as_array()?;
-    let tasks = phases.iter().filter_map(|p| p.get("tasks")?.as_array());
-    Some(tasks.flatten().map(todo).collect())
-}
-
-fn todo_state(s: &str) -> String {
-    match s {
-        "completed" | "done" => "done",
-        "in_progress" | "in-progress" => "in-progress",
-        _ => "pending",
-    }
-    .into()
 }
 
 // ── Helpers ─────────────────────────────────────────────────────
@@ -2703,30 +2682,48 @@ mod tests {
                 ("Test".into(), "pending".into())
             ]
         );
-        let lines = vec![
+    }
+
+    /// Task ids run for the session: a later turn updates what an earlier one
+    /// created, and the session's plan outlives both.
+    #[test]
+    fn the_plan_goes_on_from_turn_to_turn() {
+        let create = |call: &str, subject: &str| {
+            let input = serde_json::json!({ "subject": subject });
+            tool("2026-12-04T10:00:01Z", call, "TaskCreate", input)
+        };
+        let created = |call: &str, id: u32| {
+            let text = format!("Task #{id} created successfully: x");
+            serde_json::json!({"type":"user","timestamp":"2026-12-04T10:00:02Z","message":{"role":"user",
+                "content":[{"type":"tool_result","tool_use_id":call,"content":text}]}})
+            .to_string()
+        };
+        let lines = [
             user("2026-12-04T10:00:00Z", "go"),
+            create("a", "One"),
+            create("b", "Two"),
+            created("a", 6),
+            created("b", 7),
+            user("2026-12-04T10:01:00Z", "on with it"),
             tool(
-                "2026-12-04T10:00:01Z",
-                "a",
-                "TaskCreate",
-                serde_json::json!({"subject":"One"}),
-            ),
-            tool(
-                "2026-12-04T10:00:02Z",
-                "b",
-                "TaskCreate",
-                serde_json::json!({"subject":"Two"}),
-            ),
-            tool(
-                "2026-12-04T10:00:03Z",
+                "2026-12-04T10:01:01Z",
                 "c",
                 "TaskUpdate",
-                serde_json::json!({"taskId":"2","status":"in_progress"}),
+                serde_json::json!({"taskId":"7","status":"in_progress"}),
             ),
+            user("2026-12-04T10:02:00Z", "a question"),
         ];
-        let r = &parse(&lines)[0];
-        assert_eq!(r.todos[1].state, "in-progress");
-        assert_eq!(r.todos[0].state, "pending");
+        let mut c = Conversation::new(false);
+        for l in &lines {
+            c.feed(l, &roots());
+        }
+        let states =
+            |todos: &[Todo]| -> Vec<String> { todos.iter().map(|t| t.state.clone()).collect() };
+        let turns = c.newest(3);
+        assert_eq!(states(&turns[0].todos), ["pending", "pending"]);
+        assert_eq!(states(&turns[1].todos), ["pending", "in-progress"]);
+        assert!(turns[2].todos.is_empty());
+        assert_eq!(states(&c.plan()), ["pending", "in-progress"]);
     }
 
     fn omp(id: &str, message: Value) -> String {
@@ -2825,28 +2822,12 @@ mod tests {
     }
 
     #[test]
-    fn omps_patches_and_plans_are_read() {
+    fn omps_patches_are_read() {
         assert_eq!(
             path_of(&serde_json::json!({"input":"[src/a.rs#1f2e]\n@@ -1 +1 @@"})),
             "src/a.rs"
         );
         assert_eq!(path_of(&serde_json::json!({"input":"no header"})), "");
-        let msg = serde_json::json!({"details":{"phases":[
-            {"name":"One","tasks":[{"content":"Read","status":"completed"}]},
-            {"name":"Two","tasks":[{"content":"Write","status":"in_progress"}]}]}});
-        let plan: Vec<_> = plan_in(&msg)
-            .unwrap()
-            .into_iter()
-            .map(|t| (t.text, t.state))
-            .collect();
-        assert_eq!(
-            plan,
-            [
-                ("Read".to_string(), "done".to_string()),
-                ("Write".to_string(), "in-progress".to_string())
-            ]
-        );
-        assert!(plan_in(&serde_json::json!({"details":{}})).is_none());
     }
 
     #[test]

@@ -997,9 +997,28 @@ until pointed at; `syncFaceButton` in `gui/dist/app/conversation.js`). The new-s
   compaction's summary starts no turn, a picture sent alone is a turn of its
   own, and a background task's wake-up reads *A background task
   finished: …*, never its markup.
+- **Tasks.** The plan the agent keeps (Claude Code's task tools and
+  `TodoWrite`, OMP's `todo`, Hermes's `todo_list`) shows at the end of the
+  thread, under the working line, until every task is done: `○` to do, `◐`
+  under way, `✓` done. Past eight tasks the done ones fold behind *Show
+  done*. It belongs to the session, not to a turn (`Transcript.plan`, kept by
+  `application::task_list`, which follows tasks by the agent's own ids);
+  a turn that changed it also keeps it, as that turn left it, in its card.
 - **Pictures.** A picture sent with a prompt shows in its bubble, and one a
   tool answered with (a screenshot, an image it read) under that tool group,
   folded or not; a click shows it at full width, another puts it back.
+  One that loads late keeps a followed thread at its end.
+  Right-click offers **Open in viewer** (also the button in the picture's
+  corner), **Open in the default app** (Preview on a Mac, `xdg-open` on
+  Linux) and *Show larger*. The viewer covers the window and starts with the
+  picture whole: pinch, ⌘-scroll, `+` / `-` or a double-click zoom around the
+  pointer (up to 8 times its size), a drag or a scroll moves it, `0` fits it
+  and `1` shows its own size, `←` / `→` go through the pictures of the same
+  row, and `Esc` or a click beside it closes. An image attached to the
+  message opens there by a click on its thumbnail. It is
+  `gui/dist/image-viewer.js`, shared with the phone; the default app is
+  handed a copy under `<clash data>/drops/` (`open_picture`, plain picture
+  types only).
   Claude Code's and OMP's transcripts both carry them; Hermes keeps none. The
   turns name each picture by reference only (`images: [{ id, mime }]`, the id
   being `<line id>:<n>`, `application::activity::pictures_of`), never its
